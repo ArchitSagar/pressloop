@@ -78,10 +78,12 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const qIb = db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
       const qUs = db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
       const qSync = db.from('audit_log').select('at,action,detail').in('action', ['sheet.synced', 'sheet.conflict']).order('id', { ascending: false }).limit(30);
+      const qAp = db.from('email_outbox').select('id,to_email,subject,body_html,created_at,meta').eq('kind', 'chase').eq('status', 'draft').eq('meta->>auto', 'true').order('created_at', { ascending: false }).limit(50);
+      const qLog = db.from('audit_log').select('at,action,detail').in('action', ['chase.auto', 'chase.sent', 'chase.cancelled']).order('id', { ascending: false }).limit(15);
       const qSet = db.from('tenant_settings').select('settings').limit(1).maybeSingle();
       const qQr = db.from('quote_requests').select('vendor_id,po_id,sent_at').not('sent_at', 'is', null).limit(2000);
       const qQ = db.from('quotes').select('vendor_id,received_at,po_items(po_id)').limit(5000);
-      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet]);
+      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet, rAp, rLog] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet, qAp, qLog]);
       setSettings(rSet.error ? null : rSet.data?.settings);
       const vs = activeOnly(vsAll);
       const byId = new Map(vsAll.map((v) => [v.id as string, v.key as string]));
@@ -147,6 +149,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         quoteResp,
         asked: (rQr.data ?? []).map((q) => ({ po: poNo.get(q.po_id) ?? '', vendor: byId.get(q.vendor_id) ?? '' })).filter((a) => a.po && a.vendor),
         settings: getSettings(),
+        approvals: rAp.error ? [] : (rAp.data ?? []).map((o: Row) => ({ id: o.id, who: o.meta?.who ?? '', to: o.to_email, subject: o.subject, html: o.body_html, at: fmtAt(o.created_at), ids: (o.meta?.ids ?? []) as string[] })),
+        reminderLog: (rLog.data ?? []).map((l: Row) => {
+          const n = (l.detail?.ids ?? []).length || l.detail?.count || 0, who = l.detail?.who ?? 'a vendor';
+          const text = l.action === 'chase.auto' ? (l.detail?.mode === 'sent' ? `Sent automatically to ${who}: ${n} late item${n === 1 ? '' : 's'}` : `Prepared for your approval: ${who}, ${n} late item${n === 1 ? '' : 's'}`)
+            : l.action === 'chase.cancelled' ? `Discarded the reminder to ${who}` : `Sent to ${who}: ${n} item${n === 1 ? '' : 's'}`;
+          return { at: fmtAt(l.at), text };
+        }),
         account: rUser.data.user?.email ?? '',
         customerName: 'Biodeal',
         usualByCode,
@@ -252,6 +261,16 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         const { error } = await db.from('po_items').update(patch).eq('id', r.itemId);
         fail(error);
       }
+    },
+    async approveReminder(a) {
+      const { error } = await db.from('email_outbox').update({ status: 'approved', approved_at: new Date().toISOString() }).eq('id', a.id).eq('status', 'draft');
+      fail(error);
+      await audit('chase.sent', 'po_items', null, { who: a.who, ids: a.ids, approved: true });
+    },
+    async cancelReminder(a) {
+      const { error } = await db.from('email_outbox').update({ status: 'cancelled' }).eq('id', a.id).eq('status', 'draft');
+      fail(error);
+      await audit('chase.cancelled', 'po_items', null, { who: a.who, ids: a.ids });
     },
     async setRemarks(id, text) {
       const { error } = await db.from('po_items').update({ remarks: text || null }).eq('id', id);

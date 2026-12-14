@@ -269,7 +269,8 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
         <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Reminders</h2>{edit('reminders')}</div>
           <p>Sent by <b>Gmail</b>, from your own account, after you press Send.</p>
           <p className="mut">A reminder is offered when an item is {st.reminders.graceDays === 0 ? 'past its due date' : `more than ${st.reminders.graceDays} day${st.reminders.graceDays === 1 ? '' : 's'} past its due date`}.</p>
-          <p className="mut">Subject: {st.reminders.vendorSubject} · N items</p></section>
+          <p className="mut">Subject: {st.reminders.vendorSubject} · N items</p>
+          <p><b>Automatic:</b> {st.reminders.auto.mode === 'off' ? 'Off. You send reminders yourself.' : `${st.reminders.auto.mode === 'approve' ? 'Prepared for your approval' : 'Sent without asking'}, ${st.reminders.auto.repeat === 'daily' ? 'every day until fixed' : 'once per late item'}, around ${st.reminders.auto.hour % 12 === 0 ? 12 : st.reminders.auto.hour % 12}:00 ${st.reminders.auto.hour < 12 ? 'am' : 'pm'}.`}</p></section>
         <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Customer emails</h2>{edit('customer')}</div>
           <p><b>{snap.customerName}</b> is the only customer. PO PDFs are read by the Biodeal parser.</p>
           <p className="mut">Artwork reminders go to: {st.customer.email || 'no address saved yet'}</p>
@@ -284,6 +285,9 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
           <p><Mail size={16} aria-hidden="true" /> <b>Gmail</b> <span className="mut">· connected through your Apps Script bridge, which reads replies and sends approved emails every few minutes.</span></p>
           <p><FileSpreadsheet size={16} aria-hidden="true" /> <b>Google Sheet</b> <span className="mut">· {sheetOn ? snap.syncText : 'not connected yet'}</span> <button className="link" onClick={() => c.go('sheet')}>Open Progress sheet</button></p></section>
       </div>
+
+      <section className="card" style={{ marginTop: 14 }}><h2>Reminder activity</h2>
+        {snap.reminderLog?.length ? <ul className="plain">{snap.reminderLog.map((l, n) => <li key={n}><Mail size={16} aria-hidden="true" /> <span>{l.text} <span className="mut">· {l.at}</span></span></li>)}</ul> : <p className="mut">No reminders yet. They appear here when sent or prepared.</p>}</section>
 
       <section className="card" style={{ marginTop: 14 }}><h2>Account</h2>
         <p>Signed in as <b>{snap.account || 'demo user'}</b></p>

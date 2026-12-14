@@ -13,7 +13,7 @@ import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 const cfg = validateConfig(cfgRaw);
 const BTN_ICON: Record<string, ReactNode> = {
   'Review PO': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
-  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />, 'Choose vendors now': <AwardI size={18} />,
+  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />, 'Choose vendors now': <AwardI size={18} />, 'Review and approve': <Check size={18} />,
   'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />, 'Demo: simulate vendor replies': <Mail size={18} />,
 };
 const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
@@ -50,6 +50,7 @@ export function Today({ c }: { c: Ctx }) {
     if (snap.waiting.some((w) => w.who === m.vname(v))) return;
     todo.push({ ic: 'bad', e: '⏰', t: `Chase ${m.vname(v)}: ${o.pos.size} PO${o.pos.size > 1 ? 's are' : ' is'} late, worst ${o.w} days`, s: 'Gmail reminder is ready to review', b: 'Draft Gmail reminder', pri: 2, primary: true, run: () => c.dlg({ t: 'remind', who: v }) });
   });
+  (snap.approvals ?? []).forEach((a) => todo.push({ ic: 'bad', e: '⏰', t: `Approve reminder to ${a.who}: ${a.ids.length} late item${a.ids.length === 1 ? '' : 's'}`, s: `Prepared automatically ${a.at}. Nothing is sent until you approve.`, b: 'Review and approve', pri: 4, primary: true, run: () => c.dlg({ t: 'approve', id: a.id }) }));
   const bl = P.filter((p) => p.op.some((j) => j.who === 'biodeal' && (j.late > 0 || p.st === 'late')));
   if (bl.length) todo.push({ ic: 'biodeal', e: '✉', t: `Remind Biodeal: artwork pending on ${bl.length} PO${bl.length > 1 ? 's' : ''}`, s: 'Late POs held up by Biodeal', b: 'Draft Gmail reminder', pri: 1, primary: true, run: () => c.dlg({ t: 'remind', who: 'biodeal' }) });
   todo.sort((a, b) => b.pri - a.pri);

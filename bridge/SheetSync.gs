@@ -23,11 +23,23 @@ function normCell(v) {
   return String(v == null ? '' : v).trim();
 }
 
+/** The progress spreadsheet: the one named by PROGRESS_SHEET_ID (when this script is standalone), else the one this script is attached to. */
+function progressBook() {
+  var id = PROP.getProperty('PROGRESS_SHEET_ID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+}
+
+/** Adds only the sheet sync trigger and leaves every other trigger alone. Safe to run more than once. */
+function installSheetSync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncSheet') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('syncSheet').timeBased().everyMinutes(10).create();
+}
+
 function syncSheet() {
   var c = CFG();
   var H = {};
   SYNC_HEAD.forEach(function (h, i) { H[h] = i; });
-  var ss = SpreadsheetApp.getActive();
+  var ss = progressBook();
   var sh = ss.getSheetByName('PressLoop') || ss.insertSheet('PressLoop');
   var rows = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&select=id,sheet_extra,qty,po_rate,vendor_rate,expected_delivery,is_repeat,stage,remarks,dispatched_on,items(code,description,type),purchase_orders(po_number,po_date,created_at),vendors:assigned_vendor_id(name)&limit=3000');
   var steps = {};

@@ -284,6 +284,20 @@ function VendorEditD({ c, vkey }: { c: Ctx; vkey: string }) {
   );
 }
 
+function ApproveD({ c, id }: { c: Ctx; id: string }) {
+  const a = c.snap.approvals?.find((x) => x.id === id);
+  if (!a) return null;
+  return (
+    <Dlg title={`Reminder to ${a.who}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} />
+      <button className="btn" onClick={() => { c.dlg(null); void c.run(() => c.store.cancelReminder!(a), 'Reminder discarded. Nothing was sent.'); }}><X size={18} aria-hidden="true" />Discard</button>
+      <button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.approveReminder!(a), `Reminder to ${a.who} approved. It goes out from your Gmail within a few minutes.`); }}><SendIcon size={18} aria-hidden="true" />Approve and send</button></>}>
+      <p className="mut">Prepared automatically {a.at}. Nothing is sent until you approve.</p>
+      <p><b>To:</b> {a.to}<br /><b>Subject:</b> {a.subject}</p>
+      <div className="tw" dangerouslySetInnerHTML={{ __html: a.html.replace('<table ', '<table class="mt" ') }} />
+    </Dlg>
+  );
+}
+
 function CellD({ c, id, col }: { c: Ctx; id: string; col: string }) {
   const i = c.m.byId.get(id)!;
   const [v, setV] = useState(i.extra?.[col] ?? '');
@@ -299,6 +313,7 @@ function CellD({ c, id, col }: { c: Ctx; id: string; col: string }) {
 function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' | 'email' | 'steps' }) {
   const cur = getSettings();
   const [grace, setGrace] = useState(String(cur.reminders.graceDays)), [vsub, setVsub] = useState(cur.reminders.vendorSubject);
+  const [amode, setAmode] = useState(cur.reminders.auto.mode), [arep, setArep] = useState(cur.reminders.auto.repeat), [ahour, setAhour] = useState(String(cur.reminders.auto.hour));
   const [cemail, setCemail] = useState(cur.customer.email), [asub, setAsub] = useState(cur.customer.artworkSubject);
   const [qsub, setQsub] = useState(cur.email.quoteSubject), [psub, setPsub] = useState(cur.email.poSubject);
   const mk = (k: 'carton' | 'label') => cur.steps[k].map((n) => ({ orig: n, name: n }));
@@ -312,7 +327,7 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
       const g = Number(grace);
       if (!Number.isInteger(g) || g < 0 || g > 30) { setErr('Enter a whole number of days from 0 to 30.'); return; }
       if (!vsub.trim()) { setErr('Enter the reminder subject.'); return; }
-      next.reminders = { graceDays: g, vendorSubject: vsub.trim() };
+      next.reminders = { graceDays: g, vendorSubject: vsub.trim(), auto: { mode: amode, repeat: arep, hour: Number(ahour) } };
     }
     if (section === 'customer') {
       if (cemail.trim() && !/^\S+@\S+\.\S+$/.test(cemail.trim())) { setErr('Enter a valid email address.'); return; }
@@ -353,7 +368,15 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
       {section === 'reminders' && <>
         <label htmlFor="sg">Offer a reminder when an item is more than this many days past due</label><input id="sg" type="number" min="0" max="30" inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} />
         <label htmlFor="sv1">Subject for vendor delivery reminders</label><input id="sv1" type="text" value={vsub} onChange={(e) => setVsub(e.target.value)} />
-        <p className="mut sm">The number of items is added after the subject.</p></>}
+        <p className="mut sm">The number of items is added after the subject.</p>
+        <label>Automatic reminders</label>
+        <Choice label="Automatic reminders" value={amode} options={[{ value: 'off', label: 'Off' }, { value: 'approve', label: 'Needs my approval' }, { value: 'auto', label: 'Send automatically' }]} onChange={(x) => setAmode(x as typeof amode)} />
+        {amode !== 'off' && <>
+          <label>How often</label>
+          <Choice label="How often" value={arep} options={[{ value: 'once', label: 'Once per late item' }, { value: 'daily', label: 'Every day until fixed' }]} onChange={(x) => setArep(x as typeof arep)} />
+          <label>Time of day (India time)</label>
+          <Select label="Time of day" value={ahour} onChange={setAhour} options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${h % 12 === 0 ? 12 : h % 12}:00 ${h < 12 ? 'am' : 'pm'}` }))} />
+          <p className="mut sm">{amode === 'approve' ? 'Late items are grouped into one email per vendor and wait for your approval on Today.' : 'Late items are grouped into one email per vendor and sent from your Gmail without asking.'} A reminder stops as soon as you log a reply or a new date, or the item is delivered.</p></>}</>}
       {section === 'customer' && <>
         <label htmlFor="ce">Biodeal email address for artwork reminders</label><input id="ce" type="email" value={cemail} onChange={(e) => setCemail(e.target.value)} />
         <label htmlFor="ca">Subject for artwork reminders</label><input id="ca" type="text" value={asub} onChange={(e) => setAsub(e.target.value)} /></>}
@@ -379,6 +402,7 @@ export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
     case 'send': return <Send c={c} d={d} />;
     case 'deliver': return <Deliver c={c} d={d} />;
     case 'vendor': return <VendorD c={c} />;
+    case 'approve': return <ApproveD c={c} id={d.id} />;
     case 'cell': return <CellD c={c} id={d.id} col={d.col} />;
     case 'settings': return <SettingsD c={c} section={d.section} />;
     case 'vendorEdit': return <VendorEditD c={c} vkey={d.key} />;

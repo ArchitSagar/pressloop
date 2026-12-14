@@ -95,4 +95,5 @@ function install() {
   ScriptApp.newTrigger('sendApproved').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('pullInbox').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('syncSheet').timeBased().everyMinutes(10).create();
+  ScriptApp.newTrigger('autoReminders').timeBased().everyHours(1).create();
 }

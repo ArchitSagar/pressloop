@@ -7,10 +7,11 @@ import type { Ctx, DlgState, Flt, TkFlt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
-import { ArrowLeft, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
+import { ArrowLeft, Search as SearchIcon, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
 import { Inbox, POs, PoPage, Today, Vendors } from './views';
 import { Insights, SheetPage, Settings } from './pages';
 import { useTheme } from './theme';
+import { GlobalSearch } from './search';
 
 const NAV: [View, string, ReactNode][] = [
   ['today', 'Today', <CalendarCheck size={20} />], ['pos', 'POs', <FileText size={20} />], ['tracker', 'Tracker', <ListChecks size={20} />], ['sheet', 'Sheet', <Table2 size={20} />],
@@ -81,6 +82,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [dlg, setDlg] = useState<DlgState | null>(null);
   const [tf, setTf] = useState<TkFlt>({ q: '', type: 'all', st: 'open', vendor: 'all', stuck: '' });
   const theme = useTheme();
+  const [searching, setSearching] = useState(false);
+  useEffect(() => { const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching(true); } }; addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(0);
   const timer = useRef<number>();
@@ -134,9 +137,10 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           {onSignOut && <button className="btn sm only-desk signout" onClick={onSignOut}><LogOut size={16} aria-hidden="true" />Sign out</button>}
         </aside>
         <div>
-          <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><span className="row" style={{ gap: 4 }}><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
+          <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><span className="row" style={{ gap: 4 }}><button className="ib" aria-label="Search" onClick={() => setSearching(true)}><SearchIcon size={22} aria-hidden="true" /></button><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
+            <button className="deskbar only-desk" onClick={() => setSearching(true)} aria-label="Search PressLoop"><SearchIcon size={18} aria-hidden="true" />Search POs, items, vendors, emails<kbd>Ctrl K</kbd></button>
             {view !== 'today' && <button className="btn sm backbtn" onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back</button>}
             {view === 'today' && <Today c={c} />}
             {view === 'pos' && <POs c={c} />}
@@ -153,6 +157,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
       {busy > 0 && <div className="busy" role="status" aria-live="polite"><span className="spin" aria-hidden="true" />Saving, please wait…</div>}
       {toast && <div id="toast" className="on" role="status"><span>{toast}</span></div>}
       <Dialogs c={c} d={dlg} />
+      {searching && <GlobalSearch c={c} onClose={() => setSearching(false)} />}
     </>
   );
 }

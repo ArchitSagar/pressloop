@@ -37,6 +37,8 @@ import type { AppSettings } from './settings';
 export interface Slab { upToQty: number; rate: number }
 export interface Vendor { key: string; name: string; kind: Kind; email: string; active?: boolean; slabs?: Slab[] }
 export interface SheetInfo { url: string; last: string | null; history: { at: string; rows: number }[]; conflicts: { at: string; text: string }[] }
+export interface Approval { id: string; who: string; to: string; subject: string; html: string; at: string; ids: string[] }
+export interface LogRow { at: string; text: string }
 export interface QuoteResp { vendor: string; hours: number; n: number }
 export interface Waiting { id: string; who: string; at: string; ids: string[] }
 export interface Slip { po: string; code: string; from: string; to: string; reason: string; at: string }
@@ -59,6 +61,9 @@ export interface Snapshot {
   asked?: { po: string; vendor: string }[];
   account?: string;
   settings?: AppSettings;
+  /** reminders the bridge prepared that wait for the owner's approval */
+  approvals?: Approval[];
+  reminderLog?: LogRow[];
   customerName: string;
   /** item code -> usual vendor key, for every item a vendor has printed before */
   usualByCode: Record<string, string>;
@@ -80,6 +85,8 @@ export interface Store {
   markArtwork(itemIds: string[]): Promise<void>;
   setStep(itemId: string, step: string, done: boolean): Promise<void>;
   recordDelivery(rows: { itemId: string; arrived: number }[]): Promise<void>;
+  approveReminder?(a: Approval): Promise<void>;
+  cancelReminder?(a: Approval): Promise<void>;
   setRemarks(itemId: string, text: string): Promise<void>;
   setExtra(itemId: string, col: string, value: string): Promise<void>;
   setDue(itemId: string, date: string, reason: string): Promise<void>;
