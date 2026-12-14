@@ -35,15 +35,20 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     const { data: u } = await db.auth.getUser();
     await db.from('audit_log').insert({ tenant_id: tenantId, actor: u.user?.id, action, entity, entity_id: entityId ?? null, detail });
   };
-  const queue = async (kind: string, d: Draft, approve: boolean) => {
-    const { data, error } = await db.from('email_outbox').insert({ tenant_id: tenantId, kind, to_email: d.to, subject: d.subject, body_html: d.html, status: 'draft' }).select('id').single();
+  /** Insert all drafts in one call, then approve them in one call, so a slow connection cannot leave half of them behind. */
+  const queueMany = async (kind: string, ds: Draft[], approve: boolean) => {
+    if (!ds.length) return [] as string[];
+    const { data, error } = await db.from('email_outbox')
+      .insert(ds.map((d) => ({ tenant_id: tenantId, kind, to_email: d.to, subject: d.subject, body_html: d.html, status: 'draft' }))).select('id');
     fail(error);
+    const ids = (data ?? []).map((r: Row) => r.id as string);
     if (approve) {
-      const { error: e2 } = await db.from('email_outbox').update({ status: 'approved', approved_at: new Date().toISOString() }).eq('id', data!.id);
+      const { error: e2 } = await db.from('email_outbox').update({ status: 'approved', approved_at: new Date().toISOString() }).in('id', ids);
       fail(e2);
     }
-    return data!.id as string;
+    return ids;
   };
+  const queue = async (kind: string, d: Draft, approve: boolean) => (await queueMany(kind, [d], approve))[0]!;
   const setDueRaw = async (itemId: string, date: string, reason: string) => {
     const { data } = await db.from('po_items').select('expected_delivery').eq('id', itemId).single();
     const { error } = await db.from('po_items').update({ expected_delivery: date }).eq('id', itemId);
@@ -144,35 +149,40 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
 
     async sendQuoteRequests(po, ids, drafts) {
       const { data: p } = await db.from('purchase_orders').select('id').eq('po_number', po).single();
-      for (const d of drafts) {
-        const outboxId = await queue('quote_request', d, true);
-        await db.from('quote_requests').upsert({ tenant_id: tenantId, po_id: p!.id, vendor_id: await vId(d.vendorKey), outbox_id: outboxId }, { onConflict: 'tenant_id,po_id,vendor_id' });
-      }
+      const outIds = await queueMany('quote_request', drafts, true);
+      const vs = await vendorRows();
+      const { error: eq } = await db.from('quote_requests').upsert(
+        drafts.map((d, n) => ({ tenant_id: tenantId, po_id: p!.id, vendor_id: vs.find((v) => v.key === d.vendorKey)!.id, outbox_id: outIds[n] })),
+        { onConflict: 'tenant_id,po_id,vendor_id' });
+      fail(eq);
       const { error } = await db.from('po_items').update({ stage: 'quote_pending' }).in('id', ids);
       fail(error);
       await audit('quote.requested', 'purchase_orders', p!.id, { vendors: drafts.map((d) => d.vendorKey), items: ids.length });
     },
     async saveQuotes(qs, inboxId) {
-      for (const q of qs) {
-        const vid = await vId(q.vendor);
+      const vs = await vendorRows();
+      const vidOf = (k: string) => vs.find((v) => v.key === k)?.id as string;
+      await Promise.all(qs.map(async (q) => {
+        const vid = vidOf(q.vendor);
         await db.from('quotes').update({ superseded_at: new Date().toISOString() }).eq('po_item_id', q.itemId).eq('vendor_id', vid).is('superseded_at', null);
         const { error } = await db.from('quotes').insert({ tenant_id: tenantId, po_item_id: q.itemId, vendor_id: vid, rate: q.rate, source: inboxId ? 'email' : 'phone', inbox_id: inboxId ?? null });
         fail(error);
-      }
+      }));
       if (inboxId) await db.from('email_inbox').update({ processed_at: new Date().toISOString() }).eq('id', inboxId);
     },
     async award(list) {
-      for (const a of list) {
-        const vid = await vId(a.vendor);
+      const vs = await vendorRows();
+      await Promise.all(list.map(async (a) => {
+        const vid = vs.find((v) => v.key === a.vendor)?.id as string;
         const { data: pi } = await db.from('po_items').select('item_id').eq('id', a.itemId).single();
         const { error } = await db.from('po_items').update({ assigned_vendor_id: vid, vendor_rate: a.rate, award_decided_by: a.decidedBy, stage: 'awarded' }).eq('id', a.itemId);
         fail(error);
         if (pi?.item_id) await db.from('items').update({ usual_vendor_id: vid }).eq('id', pi.item_id);
-      }
+      }));
       await audit('award', 'po_items', null, { count: list.length });
     },
     async sendPo(po, kind, ids, drafts) {
-      for (const d of drafts) await queue('purchase_order', d, true);
+      await queueMany('purchase_order', drafts, true);
       const { error } = await db.from('po_items').update({ stage: 'in_production' }).in('id', ids);
       fail(error);
       await audit('po.sent', 'po_items', null, { po, kind, items: ids.length });
