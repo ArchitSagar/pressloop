@@ -1,0 +1,27 @@
+import type { Model } from './model';
+import type { Kind, Snapshot, Store, Waiting } from './store';
+
+export type View = 'today' | 'pos' | 'po' | 'inbox' | 'vendors' | 'insights' | 'settings';
+export type DlgState =
+  | { t: 'remind'; who: string; po?: string }
+  | { t: 'date'; id: string }
+  | { t: 'reply'; w: Waiting }
+  | { t: 'quote'; po: string }
+  | { t: 'award'; po: string }
+  | { t: 'send'; po: string; kind: Kind }
+  | { t: 'deliver'; po: string; kind: Kind }
+  | { t: 'vendor' };
+export interface Flt { q: string; type: 'all' | Kind; st: string }
+export interface Ctx {
+  snap: Snapshot;
+  m: Model;
+  store: Store;
+  go(v: View, po?: string): void;
+  dlg(d: DlgState | null): void;
+  toast(t: string): void;
+  /** run a store action, reload, report errors */
+  run(fn: () => Promise<void>, ok?: string): Promise<void>;
+  flt: Flt;
+  setFlt(f: Flt): void;
+  poId: string | null;
+}

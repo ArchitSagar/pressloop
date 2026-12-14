@@ -180,7 +180,24 @@ PO_WRAP = {
         item("PIC9402", "PRT. CARTON KETOKUT SHAMPOO (55X100X40) MM", 5000, 2.1),
     ],
 }
-ALL_POS = [PO_MIXED, PO_CARTON, PO_LABEL, PO_LATE, PO_WRAP]
+PO_NEW = {
+    "no": "BTPO260006", "date": "14-Dec 2026", "delivery": "24-Dec-26",
+    "items": [
+        item("PIC8101", "PRT. CARTON AZITHRAL 500 TABLET (L112xW38xH64) MM", 6000, 1.6),
+        item("PIC8102", "PRT. CARTON CEFIXIME 200 DT (L96xW30xH52) MM", 8000, 1.5),
+        item("PIC8103", "PRT. INNER CARTON PANTOLIN 40 (L88xW28xH45) MM", 12000, 1.4),
+        item("PIC8104", "PRT. CARTON MONTEKAST LC (L70xW26xH90) MM", 5000, 1.7),
+        item("PIC8105", "PRT. CARTON OFLOX OZ (L101xW33xH58) MM", 7500, 1.55),
+        item("FPIC3301", "PRT. CARTON ZINCOVIT SYRUP 200 ML (L52xW52xH140) MM", 4000, 2.9),
+        item("APIC2210", "PRT. INNER CARTON DOLO FORTE (L120xW60xH50) MM", 9000, 3.4),
+        item("PIC8109", "PRT. CARTON VITAMIN D3 60K (L64xW24xH80) MM", 6500, 1.8),
+        item("LAB5101", "PRT. SL STICKER LABEL AZITHRAL (60X25) MM", 6000, 0.3),
+        item("LAB5102", "PRT. SL STICKER LABEL CEFIXIME (60X25) MM", 8000, 0.25),
+        item("LAB5103", "PRT. SL STICKER LABEL PANTOLIN (50X20) MM", 12000, 0.25),
+        item("LAB5104", "PRT. SL STICKER LABEL ZINCOVIT (70X30) MM", 4000, 0.3),
+    ],
+}
+ALL_POS = [PO_MIXED, PO_CARTON, PO_LABEL, PO_LATE, PO_WRAP, PO_NEW]
 
 
 # ---- vendor replies --------------------------------------------------------
@@ -255,6 +272,8 @@ def manifest():
                 "PIC9101": "alpha", "FPIC0901": "gamma",
                 "LAB6001": "labelworks", "LAB6002": "labelworks",
                 "PIC9301": "alpha", "PIC9302": "alpha", "FPIC0902": "beta",
+                "PIC8101": "alpha", "PIC8102": "beta", "PIC8103": "gamma", "PIC8104": "alpha", "PIC8105": "beta",
+                "LAB5101": "labelworks", "LAB5102": "labelworks", "LAB5103": "labelworks",
             }
         },
         "artworkMissing": ["PIC9204", "LAB6105"],
@@ -270,6 +289,7 @@ def manifest():
             "BTPO260003": {"items": len(label_names), "cartons": 0, "labels": len(label_names), "pages": 2},
             "BTPO260004": {"items": 4, "cartons": 4, "labels": 0, "lateVsDelivery": "10-Dec-26"},
             "BTPO260005": {"items": 4, "cartons": 2, "labels": 2},
+            "BTPO260006": {"items": 12, "cartons": 8, "labels": 4, "inbox": True},
         },
     }
 

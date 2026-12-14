@@ -9,7 +9,15 @@
       "LAB6002": "labelworks",
       "PIC9301": "alpha",
       "PIC9302": "alpha",
-      "FPIC0902": "beta"
+      "FPIC0902": "beta",
+      "PIC8101": "alpha",
+      "PIC8102": "beta",
+      "PIC8103": "gamma",
+      "PIC8104": "alpha",
+      "PIC8105": "beta",
+      "LAB5101": "labelworks",
+      "LAB5102": "labelworks",
+      "LAB5103": "labelworks"
     }
   },
   "artworkMissing": [
@@ -70,6 +78,12 @@
       "items": 4,
       "cartons": 2,
       "labels": 2
+    },
+    "BTPO260006": {
+      "items": 12,
+      "cartons": 8,
+      "labels": 4,
+      "inbox": true
     }
   }
 }

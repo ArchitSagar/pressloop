@@ -1,71 +1,64 @@
-// Builds src/seed.json from the fake fixtures using the real parser and award rule.
+// Builds src/seed.json (demo-mode data) from the fake fixtures using the real parser and award rule.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  parsePoPdf, validateConfig, classifyItem, isRepeat, awardCarton, slabRate, parseVendorReply, daysLate,
-} from '@pressloop/core';
+import { parsePoPdf, validateConfig, classifyItem, isRepeat, slabRate, parseVendorReply } from '@pressloop/core';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const cfg = validateConfig(JSON.parse(readFileSync(join(root, 'config/tenants/demo.json'), 'utf8')));
 const sc = JSON.parse(readFileSync(join(root, 'fixtures/scenarios.json'), 'utf8'));
 const usual: Record<string, string> = sc.history.usualVendors;
-const load = Object.fromEntries(Object.keys(sc.openItemsByVendor).map((k) => [k, {
-  openItems: sc.openItemsByVendor[k], delayDays: sc.delayDaysByVendor[k],
-}]));
-const steps = cfg.itemTypes.carton.steps;
-const progress: Record<string, number> = { PIC9301: 4, PIC9302: 2, FPIC0902: 1, PIC9303: 0 };
-const assignedLate: Record<string, string> = { PIC9301: 'alpha', PIC9302: 'alpha', FPIC0902: 'beta', PIC9303: 'gamma' };
-const rateLate: Record<string, number> = { PIC9301: 1.3, PIC9302: 1.25, FPIC0902: 3.0, PIC9303: 4.1 };
+const lateAssigned: Record<string, [string, number]> = {
+  PIC9301: ['alpha', 1.3], PIC9302: ['alpha', 1.25], FPIC0902: ['beta', 3.0], PIC9303: ['gamma', 4.1],
+};
+const poDates: Record<string, string> = {};
+const items: unknown[] = [];
 
-const out: unknown[] = [];
-for (const poNo of Object.keys(sc.expectations)) {
-  const po = await parsePoPdf(cfg.customer.parser, new Uint8Array(readFileSync(join(root, 'fixtures/pos', `${poNo}.pdf`))));
+for (const [poNo, ex] of Object.entries<Record<string, unknown>>(sc.expectations)) {
+  const buf = new Uint8Array(readFileSync(join(root, 'fixtures/pos', `${poNo}.pdf`)));
+  const po = await parsePoPdf(cfg.customer.parser, buf);
+  if (ex.inbox) continue;
+  poDates[poNo] = po.poDate!;
   const replies: Record<string, { vendor: string; rate: number }[]> = {};
   for (const v of ['alpha', 'beta', 'gamma']) {
     try {
       const r = parseVendorReply(readFileSync(join(root, 'fixtures/replies', `${poNo}-${v}.eml`), 'utf8'));
       for (const x of r.rates) (replies[x.code] ??= []).push({ vendor: v, rate: x.rate });
-    } catch { /* no reply file for this vendor */ }
+    } catch { /* no reply from this vendor */ }
   }
   for (const it of po.items) {
     const type = classifyItem(it.code, cfg)!;
-    const repeat = isRepeat(it.code, usual);
-    const base = {
-      po: poNo, sr: it.srNo, code: it.code, suffix: it.codeSuffix, desc: it.description, qty: it.qty,
-      poRate: it.poRate, expected: it.deliveryDate, type, repeat,
-      artworkMissing: sc.artworkMissing.includes(it.code), quotes: [] as unknown[], doneSteps: [] as string[],
-      vendor: null as string | null, vendorRate: null as number | null, decidedBy: null as string | null,
-      stage: 'need_quote',
+    const rep = isRepeat(it.code, usual);
+    const row: Record<string, unknown> = {
+      id: `${poNo}-${it.srNo}`, po: poNo, pd: po.poDate, kind: type === 'carton' ? 'box' : 'label', code: it.code,
+      desc: it.description, qty: it.qty, poRate: it.poRate, rep, artworkMissing: sc.artworkMissing.includes(it.code),
+      vendor: null, usual: usual[it.code] ?? null, vendorRate: null, stage: 'new', due: it.deliveryDate, est: false,
+      hold: false, delivered: false, rem: '', quotes: [],
     };
     if (type === 'label') {
-      base.vendor = 'labelworks';
-      base.vendorRate = slabRate(cfg, 'labelworks', it.qty);
-      base.decidedBy = 'slab';
-      base.stage = 'awarded';
-    } else if (assignedLate[it.code]) {
-      base.vendor = assignedLate[it.code]!;
-      base.vendorRate = rateLate[it.code]!;
-      base.decidedBy = repeat ? 'usual-vendor' : 'lowest-rate';
-      base.stage = 'in_production';
-      base.doneSteps = steps.slice(0, progress[it.code]);
-    } else if (repeat) {
-      base.vendor = usual[it.code]!;
-      base.decidedBy = 'usual-vendor';
-      base.stage = 'awarded';
+      row.vendor = 'labelworks';
+      row.vendorRate = slabRate(cfg, 'labelworks', it.qty);
+      row.stage = poNo === 'BTPO260003' ? 'in_production' : 'awarded';
+    } else if (lateAssigned[it.code]) {
+      row.vendor = lateAssigned[it.code]![0];
+      row.vendorRate = lateAssigned[it.code]![1];
+      row.stage = 'in_production';
+    } else if (rep) {
+      row.vendor = usual[it.code];
+      row.stage = 'awarded';
     } else if (replies[it.code]) {
-      const q = replies[it.code]!;
-      base.quotes = q;
-      const a = awardCarton(q.map((x) => ({ vendorKey: x.vendor, rate: x.rate })), load, cfg);
-      base.vendor = a.winner;
-      base.vendorRate = a.rate;
-      base.decidedBy = a.decidedBy;
-      base.stage = 'quotes_in';
+      row.quotes = replies[it.code]!.map((q) => ({ vendor: q.vendor, rate: q.rate }));
+      row.stage = 'quote_pending';
     }
-    if (base.artworkMissing) base.stage = 'artwork_missing';
-    out.push(base);
+    items.push(row);
   }
 }
-const asOf: string = sc.asOf;
-writeFileSync(join(root, 'apps/web/src/seed.json'), JSON.stringify({ asOf, steps, vendors: cfg.vendors.map(({ key, name, type }) => ({ key, name, type })), items: out }, null, 1));
-console.log(out.length, 'items; late today:', (out as { expected: string }[]).filter((i) => daysLate(i.expected, asOf) > 0).length);
+const newPdf = readFileSync(join(root, 'fixtures/pos/BTPO260006.pdf')).toString('base64');
+writeFileSync(join(root, 'apps/web/src/seed.json'), JSON.stringify({
+  asOf: sc.asOf,
+  vendors: cfg.vendors.map((v) => ({ key: v.key, name: v.name, kind: v.type === 'carton' ? 'box' : 'label', email: `${v.key}@example.test` })),
+  items,
+  usualByCode: usual,
+  newPoPdf: newPdf,
+}, null, 1));
+console.log(items.length, 'items');

@@ -1,176 +1,131 @@
-import { useMemo, useState } from 'react';
-import { items, late, profit, inr, fmtDate, vendorName, stageLabel, steps, asOf, chaseHtml, type Item } from './data';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { createDemoStore } from './demoStore';
+import { createLiveStore, liveConfigured, supabase } from './liveStore';
+import { makeModel } from './model';
+import type { Ctx, DlgState, Flt, View } from './ctx';
+import type { Snapshot, Store } from './store';
+import { Dialogs } from './dialogs';
+import { Inbox, Insights, POs, PoPage, Settings, Today, Vendors } from './views';
 
-type Tab = 'today' | 'cartons' | 'labels';
+const NAV: [View, string, string][] = [['today', 'Today', '◉'], ['pos', 'POs', '▤'], ['inbox', 'Inbox', '✉'], ['vendors', 'Vendors', '☰'], ['insights', 'Insights', '▥']];
+const VIEWS = ['today', 'pos', 'inbox', 'vendors', 'insights', 'settings'];
 
-function Stat({ n, label, tone }: { n: number | string; label: string; tone?: 'warn' }) {
-  return <div className={`stat ${tone ?? ''}`}><b>{n}</b><span>{label}</span></div>;
+function Login() {
+  const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setMsg('');
+    const { error } = await supabase!.auth.signInWithPassword({ email, password: pw });
+    if (error) setMsg(error.message);
+    setBusy(false);
+  };
+  const magic = async () => {
+    if (!email) { setMsg('Enter your email first.'); return; }
+    const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } });
+    setMsg(error ? error.message : 'Check your email for the sign-in link.');
+  };
+  return (
+    <div className="login">
+      <div className="brand" style={{ paddingLeft: 0 }}><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+      <form className="card" onSubmit={submit}>
+        <h2>Sign in</h2>
+        <label htmlFor="em">Email</label><input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
+        <label htmlFor="pw">Password</label><input id="pw" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
+        {msg && <p className="errtxt" role="alert">{msg}</p>}
+        <div className="row" style={{ marginTop: 12 }}><button className="btn pri" disabled={busy}>Sign in</button><button type="button" className="btn" onClick={magic}>Email me a link</button></div>
+      </form>
+    </div>
+  );
 }
 
-function Today() {
-  const [chase, setChase] = useState<string | null>(null);
-  const lateItems = items.filter((i) => late(i) > 0);
-  const byVendor = useMemo(() => {
-    const m = new Map<string, Item[]>();
-    for (const i of lateItems) m.set(i.vendor ?? '-', [...(m.get(i.vendor ?? '-') ?? []), i]);
-    return [...m];
-  }, [lateItems]);
-  const needQuote = items.filter((i) => i.stage === 'need_quote');
-  const quotesIn = items.filter((i) => i.stage === 'quotes_in');
-  const artwork = items.filter((i) => i.stage === 'artwork_missing');
-  const open = items.filter((i) => i.stage !== 'need_quote').length;
+function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [err, setErr] = useState('');
+  const initial = location.hash.slice(1);
+  const [view, setView] = useState<View>(VIEWS.includes(initial) ? (initial as View) : 'today');
+  const [poId, setPoId] = useState<string | null>(null);
+  const [flt, setFlt] = useState<Flt>({ q: '', type: 'all', st: 'open' });
+  const [dlg, setDlg] = useState<DlgState | null>(null);
+  const [toast, setToast] = useState('');
+  const timer = useRef<number>();
+  const mainRef = useRef<HTMLElement>(null);
+
+  const reload = useCallback(async () => { try { setSnap(await store.load()); setErr(''); } catch (e) { setErr((e as Error).message); } }, [store]);
+  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { const h = () => { const v = location.hash.slice(1); if (VIEWS.includes(v)) setView(v as View); }; addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
+
+  const say = useCallback((t: string) => { setToast(t); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 6500); }, []);
+  const go = useCallback((v: View, po?: string) => { if (po) setPoId(po); setView(v); if (v !== 'po') history.replaceState(null, '', '#' + v); scrollTo(0, 0); mainRef.current?.focus({ preventScroll: true }); }, []);
+  const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } }, [reload, say]);
+
+  const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
+  if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}>Sign out</button>}</div></div>;
+  if (!snap || !m) return <div className="login"><p className="mut">Loading…</p></div>;
+
+  const c: Ctx = { snap, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId };
+  const newPos = snap.inbox.filter((x) => x.kind === 'po').length;
+  const current = view === 'po' ? 'pos' : view;
+  const nav = (
+    <>
+      {NAV.map(([k, l, ic]) => (
+        <a key={k} href={`#${k}`} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>
+          <span aria-hidden="true">{ic}</span>{l}{k === 'inbox' && newPos > 0 && <span className="badge">{newPos}<span className="sr"> new</span></span>}
+        </a>))}
+      <a className="only-desk" href="#settings" aria-current={view === 'settings' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go('settings'); }}><span aria-hidden="true">⚙</span>Settings</a>
+    </>
+  );
   return (
     <>
-      <div className="stats">
-        <Stat n={open} label="Open items" />
-        <Stat n={lateItems.length} label="Late" tone={lateItems.length ? 'warn' : undefined} />
-        <Stat n={needQuote.length} label="Need a quote" />
-        <Stat n={artwork.length} label="Artwork missing" />
+      <a className="skip" href="#main">Skip to content</a>
+      <div className="app">
+        <aside className="side">
+          <div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+          <nav className="nav" aria-label="Main">{nav}</nav>
+          <a className="syncchip" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><span className="dot" />Google Sheet {snap.syncText}</a>
+          {onSignOut && <button className="btn sm only-desk" onClick={onSignOut}>Sign out</button>}
+        </aside>
+        <div>
+          <div className="top"><div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div><a className="btn sm" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}>Settings</a></div>
+          <main id="main" tabIndex={-1} ref={mainRef}>
+            {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
+            {view === 'today' && <Today c={c} />}
+            {view === 'pos' && <POs c={c} />}
+            {view === 'po' && <PoPage c={c} />}
+            {view === 'inbox' && <Inbox c={c} />}
+            {view === 'vendors' && <Vendors c={c} />}
+            {view === 'insights' && <Insights c={c} />}
+            {view === 'settings' && <Settings c={c} />}
+          </main>
+        </div>
       </div>
-
-      <section className="card">
-        <h2>Chase today</h2>
-        {byVendor.length === 0 && <p className="muted">Nothing is late.</p>}
-        {byVendor.map(([v, rows]) => (
-          <div className="row" key={v}>
-            <div>
-              <b>{vendorName(v)}</b>
-              <div className="muted">{rows.length} items, longest {Math.max(...rows.map(late))} days late</div>
-            </div>
-            <button onClick={() => setChase(chase === v ? null : v)}>{chase === v ? 'Close' : 'Preview email'}</button>
-            {chase === v && (
-              <div className="preview" dangerouslySetInnerHTML={{ __html: chaseHtml(v, rows) }} />
-            )}
-          </div>
-        ))}
-      </section>
-
-      <section className="card">
-        <h2>Quotes to review</h2>
-        {quotesIn.length === 0 && <p className="muted">No quotes waiting.</p>}
-        {quotesIn.map((i) => (
-          <div className="row" key={i.po + i.code}>
-            <div>
-              <b>{i.code}</b> <span className="muted">{i.desc}</span>
-              <div className="muted">
-                {i.quotes.map((q) => `${vendorName(q.vendor)} ${q.rate}`).join(' / ')}
-              </div>
-            </div>
-            <div className="right">
-              <b>{vendorName(i.vendor)}</b>
-              <div className="muted">{reason(i)}</div>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      <section className="card">
-        <h2>New items waiting for a quote request</h2>
-        {needQuote.length === 0 && <p className="muted">All items have been sent out.</p>}
-        {needQuote.map((i) => (
-          <div className="row" key={i.po + i.code}>
-            <div><b>{i.code}</b> <span className="muted">{i.desc}</span></div>
-            <div className="right muted">{i.po} | {i.qty.toLocaleString('en-IN')} pcs</div>
-          </div>
-        ))}
-      </section>
-
-      {artwork.length > 0 && (
-        <section className="card">
-          <h2>Artwork needed from the customer</h2>
-          {artwork.map((i) => (
-            <div className="row" key={i.po + i.code}>
-              <div><b>{i.code}</b> <span className="muted">{i.desc}</span></div>
-              <div className="right muted">{i.po}</div>
-            </div>
-          ))}
-        </section>
-      )}
+      {toast && <div id="toast" className="on" role="status"><span>{toast}</span></div>}
+      <Dialogs c={c} d={dlg} />
     </>
   );
 }
 
-const reason = (i: Item) =>
-  i.decidedBy === 'lowest-rate' ? 'lowest rate'
-  : i.decidedBy === 'fewest-open-items' ? 'tie, fewer open items'
-  : i.decidedBy === 'least-delay' ? 'tie, less delay'
-  : i.decidedBy === 'manual-needed' ? 'tie, you pick'
-  : i.decidedBy === 'usual-vendor' ? 'usual vendor' : (i.decidedBy ?? '');
-
-function Table({ type }: { type: 'carton' | 'label' }) {
-  const [lateOnly, setLateOnly] = useState(false);
-  const [vendor, setVendor] = useState('');
-  const all = items.filter((i) => i.type === type);
-  const vendors = [...new Set(all.map((i) => i.vendor).filter(Boolean))] as string[];
-  const rows = all.filter((i) => (!lateOnly || late(i) > 0) && (!vendor || i.vendor === vendor));
-  return (
-    <section className="card">
-      <div className="filters">
-        <label><input type="checkbox" checked={lateOnly} onChange={(e) => setLateOnly(e.target.checked)} /> Late only</label>
-        <select value={vendor} onChange={(e) => setVendor(e.target.value)}>
-          <option value="">All vendors</option>
-          {vendors.map((v) => <option key={v} value={v}>{vendorName(v)}</option>)}
-        </select>
-        <span className="muted">{rows.length} items</span>
-      </div>
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>PO</th><th>Item</th><th>Qty</th><th>Due</th><th>Vendor</th><th>Status</th>
-              {type === 'carton' && <th>Progress</th>}<th className="num">Profit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((i) => {
-              const p = profit(i);
-              const d = late(i);
-              return (
-                <tr key={i.po + i.code}>
-                  <td>{i.po}</td>
-                  <td><b>{i.code}</b> {i.repeat ? <span className="tag">repeat</span> : <span className="tag new">new</span>}
-                    <div className="muted desc">{i.desc}</div></td>
-                  <td>{i.qty.toLocaleString('en-IN')}</td>
-                  <td>{fmtDate(i.expected)}{d > 0 && <div className="latetxt">{d}d late</div>}</td>
-                  <td>{vendorName(i.vendor)}</td>
-                  <td>{stageLabel[i.stage]}</td>
-                  {type === 'carton' && (
-                    <td>
-                      <div className="steps" title={i.doneSteps.join(', ') || 'Not started'}>
-                        {steps.map((s) => <i key={s} className={i.doneSteps.includes(s) ? 'on' : ''} />)}
-                      </div>
-                    </td>
-                  )}
-                  <td className="num">{p == null ? '-' : inr(p)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
 export function App() {
-  const [tab, setTab] = useState<Tab>('today');
-  const tabs: [Tab, string][] = [['today', 'Today'], ['cartons', 'Cartons'], ['labels', 'Labels']];
-  return (
-    <div className="app">
-      <header>
-        <h1>PressLoop</h1>
-        <span className="muted">Demo data | as of {fmtDate(asOf)}</span>
-      </header>
-      <main>
-        {tab === 'today' && <Today />}
-        {tab === 'cartons' && <Table type="carton" />}
-        {tab === 'labels' && <Table type="label" />}
-      </main>
-      <nav>
-        {tabs.map(([k, l]) => (
-          <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>
-        ))}
-      </nav>
-    </div>
-  );
+  const demoForced = new URLSearchParams(location.search).has('demo');
+  const [session, setSession] = useState<Session | null | undefined>(liveConfigured && !demoForced ? undefined : null);
+  const [store, setStore] = useState<Store | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!supabase || demoForced) return;
+    void supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, [demoForced]);
+  useEffect(() => {
+    if (demoForced || !liveConfigured) { setStore(createDemoStore()); return; }
+    if (!session) { setStore(null); return; }
+    createLiveStore(supabase!).then(setStore).catch((e) => setErr(e.message));
+  }, [session, demoForced]);
+  if (liveConfigured && !demoForced) {
+    if (session === undefined) return <div className="login"><p className="mut">Loading…</p></div>;
+    if (!session) return <Login />;
+    if (err) return <div className="login"><div className="card"><h2>Cannot open your business</h2><p className="errtxt">{err}</p><button className="btn" onClick={() => void supabase!.auth.signOut()}>Sign out</button></div></div>;
+  }
+  if (!store) return <div className="login"><p className="mut">Loading…</p></div>;
+  return <Shell store={store} onSignOut={session ? () => void supabase!.auth.signOut() : undefined} />;
 }

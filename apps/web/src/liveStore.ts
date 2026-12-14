@@ -1,0 +1,212 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { add, fmt } from './model';
+import { todayIso, type Draft, type Kind, type Snapshot, type Store, type UItem } from './store';
+
+export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+export const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+export const liveConfigured = !!(supabaseUrl && supabaseKey);
+export const supabase: SupabaseClient | null = liveConfigured ? createClient(supabaseUrl!, supabaseKey!) : null;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
+const fail = (e: { message: string } | null) => {
+  if (e) throw new Error(e.message);
+};
+const kindOf = (t: string): Kind => (t === 'carton' ? 'box' : 'label');
+
+export async function createLiveStore(db: SupabaseClient): Promise<Store> {
+  const { data: mem, error: me } = await db.from('tenant_members').select('tenant_id').limit(1);
+  fail(me);
+  const tenantId: string | undefined = mem?.[0]?.tenant_id;
+  if (!tenantId) throw new Error('Your login is not linked to a business yet.');
+
+
+  const vendorRows = async () => {
+    const { data, error } = await db.from('vendors').select('id,key,name,type,email').is('archived_at', null).eq('active', true);
+    fail(error);
+    return (data ?? []) as Row[];
+  };
+  const vId = async (key: string) => {
+    const v = (await vendorRows()).find((x) => x.key === key);
+    if (!v) throw new Error(`Unknown vendor ${key}`);
+    return v.id as string;
+  };
+  const audit = async (action: string, entity: string, entityId?: string | null, detail?: Row) => {
+    const { data: u } = await db.auth.getUser();
+    await db.from('audit_log').insert({ tenant_id: tenantId, actor: u.user?.id, action, entity, entity_id: entityId ?? null, detail });
+  };
+  const queue = async (kind: string, d: Draft, approve: boolean) => {
+    const { data, error } = await db.from('email_outbox').insert({ tenant_id: tenantId, kind, to_email: d.to, subject: d.subject, body_html: d.html, status: 'draft' }).select('id').single();
+    fail(error);
+    if (approve) {
+      const { error: e2 } = await db.from('email_outbox').update({ status: 'approved', approved_at: new Date().toISOString() }).eq('id', data!.id);
+      fail(e2);
+    }
+    return data!.id as string;
+  };
+  const setDueRaw = async (itemId: string, date: string, reason: string) => {
+    const { data } = await db.from('po_items').select('expected_delivery').eq('id', itemId).single();
+    const { error } = await db.from('po_items').update({ expected_delivery: date }).eq('id', itemId);
+    fail(error);
+    await db.from('delivery_changes').insert({ tenant_id: tenantId, po_item_id: itemId, old_date: data?.expected_delivery ?? null, new_date: date, reason: reason || null });
+  };
+
+  return {
+    mode: 'live',
+    async load(): Promise<Snapshot> {
+      const vs = await vendorRows();
+      const byId = new Map(vs.map((v) => [v.id as string, v.key as string]));
+      const { data, error } = await db
+        .from('po_items')
+        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(po_number,po_date),quotes(vendor_id,rate,superseded_at)')
+        .is('archived_at', null)
+        .order('created_at', { ascending: false })
+        .limit(2000);
+      fail(error);
+      const items: UItem[] = (data ?? []).map((r: Row) => {
+        const pd: string = r.purchase_orders.po_date ?? todayIso();
+        return {
+          id: r.id, po: r.purchase_orders.po_number, pd, kind: kindOf(r.items.type), code: r.items.code, desc: r.items.description,
+          qty: Number(r.qty), poRate: Number(r.po_rate), rep: r.is_repeat, artworkMissing: r.items.artwork_status !== 'ok',
+          vendor: r.assigned_vendor_id ? (byId.get(r.assigned_vendor_id) ?? null) : null,
+          usual: r.items.usual_vendor_id ? (byId.get(r.items.usual_vendor_id) ?? null) : null,
+          vendorRate: r.vendor_rate == null ? null : Number(r.vendor_rate), stage: r.stage === 'cancelled' ? 'dispatched' : r.stage,
+          due: r.expected_delivery ?? add(pd, 10), est: !r.expected_delivery, hold: /HOLD/i.test(r.remarks ?? ''),
+          delivered: r.stage === 'dispatched' || r.stage === 'cancelled', rem: r.remarks ?? '',
+          quotes: (r.quotes ?? []).filter((q: Row) => !q.superseded_at).map((q: Row) => ({ vendor: byId.get(q.vendor_id) ?? '?', rate: Number(q.rate) })),
+        } as UItem;
+      });
+
+      const { data: au } = await db.from('audit_log').select('id,action,detail,at').in('action', ['chase.sent', 'chase.replied']).order('id', { ascending: false }).limit(300);
+      const replied = new Set((au ?? []).filter((a: Row) => a.action === 'chase.replied').map((a: Row) => String(a.detail?.ref)));
+      const waiting = (au ?? []).filter((a: Row) => a.action === 'chase.sent' && !replied.has(String(a.id)))
+        .map((a: Row) => ({ id: String(a.id), who: a.detail?.who ?? '', at: new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), ids: a.detail?.ids ?? [] }));
+
+      const { data: dc } = await db.from('delivery_changes').select('old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
+      const slips = (dc ?? []).map((d: Row) => ({ po: d.po_items?.purchase_orders?.po_number ?? '', code: d.po_items?.items?.code ?? '', from: d.old_date ?? d.new_date, to: d.new_date, reason: d.reason ?? 'No reason given', at: String(d.changed_at).slice(0, 10) }));
+
+      const { data: ib } = await db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
+      const { data: us } = await db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
+      const usualByCode = Object.fromEntries((us ?? []).map((r: Row) => [r.code, byId.get(r.usual_vendor_id) ?? '']).filter((x) => x[1]));
+      return {
+        today: todayIso(),
+        vendors: vs.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '' })),
+        items, waiting, slips,
+        inbox: (ib ?? []).map((m: Row) => ({ id: m.id, kind: m.kind, from: m.from_email ?? '', subject: m.subject ?? '', body: m.body ?? '', path: (m.attachment_paths ?? [])[0] ?? null, receivedAt: m.received_at })),
+        syncText: 'not connected yet',
+        customerName: 'Biodeal',
+        usualByCode,
+      };
+    },
+
+    async importPo(po, rows) {
+      let { data: c } = await db.from('customers').select('id').eq('key', 'biodeal').limit(1).maybeSingle();
+      if (!c) {
+        const r = await db.from('customers').insert({ tenant_id: tenantId, key: 'biodeal', name: 'BIOTEST PHARMACEUTICALS LIMITED', parser: 'biodeal-po-v1' }).select('id').single();
+        fail(r.error);
+        c = r.data;
+      }
+      const customerId = c!.id as string;
+      const { data: p, error: pe } = await db.from('purchase_orders').insert({ tenant_id: tenantId, customer_id: customerId, po_number: po.poNumber, po_date: po.poDate, parse_warnings: po.warnings }).select('id').single();
+      fail(pe);
+      for (const r of rows) {
+        const type = r.kind === 'box' ? 'carton' : 'label';
+        let { data: it } = await db.from('items').select('id,usual_vendor_id').eq('customer_id', customerId).eq('code', r.code).limit(1).maybeSingle();
+        if (it) {
+          if (r.artworkMissing) await db.from('items').update({ artwork_status: 'missing' }).eq('id', it.id);
+        } else {
+          const ins = await db.from('items').insert({ tenant_id: tenantId, customer_id: customerId, code: r.code, type, description: r.desc, artwork_status: r.artworkMissing ? 'missing' : 'ok' }).select('id,usual_vendor_id').single();
+          fail(ins.error);
+          it = ins.data;
+        }
+        const labelVendor = r.kind === 'label' ? await vId('labelworks').catch(() => null) : null;
+        const assigned = (it!.usual_vendor_id as string | null) ?? labelVendor;
+        const { error } = await db.from('po_items').insert({
+          tenant_id: tenantId, po_id: p!.id, item_id: it!.id, sr_no: r.sr, qty: r.qty, po_rate: r.poRate,
+          expected_delivery: r.expected, original_delivery: r.expected, is_repeat: r.rep,
+          assigned_vendor_id: assigned, stage: assigned ? 'awarded' : 'new',
+          award_decided_by: it!.usual_vendor_id ? 'usual-vendor' : labelVendor ? 'slab' : null,
+        });
+        fail(error);
+      }
+      await audit('po.import', 'purchase_orders', p!.id, { po: po.poNumber, items: rows.length });
+    },
+
+    async sendQuoteRequests(po, ids, drafts) {
+      const { data: p } = await db.from('purchase_orders').select('id').eq('po_number', po).single();
+      for (const d of drafts) {
+        const outboxId = await queue('quote_request', d, true);
+        await db.from('quote_requests').upsert({ tenant_id: tenantId, po_id: p!.id, vendor_id: await vId(d.vendorKey), outbox_id: outboxId }, { onConflict: 'tenant_id,po_id,vendor_id' });
+      }
+      const { error } = await db.from('po_items').update({ stage: 'quote_pending' }).in('id', ids);
+      fail(error);
+      await audit('quote.requested', 'purchase_orders', p!.id, { vendors: drafts.map((d) => d.vendorKey), items: ids.length });
+    },
+    async saveQuotes(qs, inboxId) {
+      for (const q of qs) {
+        const vid = await vId(q.vendor);
+        await db.from('quotes').update({ superseded_at: new Date().toISOString() }).eq('po_item_id', q.itemId).eq('vendor_id', vid).is('superseded_at', null);
+        const { error } = await db.from('quotes').insert({ tenant_id: tenantId, po_item_id: q.itemId, vendor_id: vid, rate: q.rate, source: inboxId ? 'email' : 'phone', inbox_id: inboxId ?? null });
+        fail(error);
+      }
+      if (inboxId) await db.from('email_inbox').update({ processed_at: new Date().toISOString() }).eq('id', inboxId);
+    },
+    async award(list) {
+      for (const a of list) {
+        const vid = await vId(a.vendor);
+        const { data: pi } = await db.from('po_items').select('item_id').eq('id', a.itemId).single();
+        const { error } = await db.from('po_items').update({ assigned_vendor_id: vid, vendor_rate: a.rate, award_decided_by: a.decidedBy, stage: 'awarded' }).eq('id', a.itemId);
+        fail(error);
+        if (pi?.item_id) await db.from('items').update({ usual_vendor_id: vid }).eq('id', pi.item_id);
+      }
+      await audit('award', 'po_items', null, { count: list.length });
+    },
+    async sendPo(po, kind, ids, drafts) {
+      for (const d of drafts) await queue('purchase_order', d, true);
+      const { error } = await db.from('po_items').update({ stage: 'in_production' }).in('id', ids);
+      fail(error);
+      await audit('po.sent', 'po_items', null, { po, kind, items: ids.length });
+    },
+    async markArtwork(ids) {
+      const { data } = await db.from('po_items').select('item_id').in('id', ids);
+      const { error } = await db.from('items').update({ artwork_status: 'ok' }).in('id', (data ?? []).map((r: Row) => r.item_id));
+      fail(error);
+    },
+    async recordDelivery(rows) {
+      for (const r of rows) {
+        if (r.arrived <= 0) continue;
+        const { data: pi } = await db.from('po_items').select('qty').eq('id', r.itemId).single();
+        const qty = Number(pi?.qty ?? 0);
+        const patch = r.arrived >= qty ? { stage: 'dispatched', dispatched_on: todayIso() } : { qty: qty - r.arrived };
+        const { error } = await db.from('po_items').update(patch).eq('id', r.itemId);
+        fail(error);
+      }
+    },
+    async setDue(id, date, reason) {
+      await setDueRaw(id, date, reason);
+    },
+    async sendReminder(who, ids, d, send) {
+      await queue('chase', d, send);
+      if (send) await audit('chase.sent', 'po_items', null, { who, ids });
+    },
+    async logReply(w, date, reason) {
+      for (const id of w.ids) await setDueRaw(id, date, reason);
+      await audit('chase.replied', 'audit_log', null, { ref: w.id, date: fmt(date) });
+    },
+    async addVendor(name, email, kind) {
+      const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const { error } = await db.from('vendors').insert({ tenant_id: tenantId, key, name, email, type: kind === 'box' ? 'carton' : 'label' });
+      fail(error);
+    },
+    async markInboxDone(id) {
+      const { error } = await db.from('email_inbox').update({ processed_at: new Date().toISOString() }).eq('id', id);
+      fail(error);
+    },
+    async fetchPdf(path) {
+      const { data, error } = await db.storage.from('pressloop').download(path);
+      fail(error);
+      return new Uint8Array(await data!.arrayBuffer());
+    },
+  };
+
+}

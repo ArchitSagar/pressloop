@@ -1,0 +1,75 @@
+import type { ParsedPo } from '@pressloop/core';
+
+export type Kind = 'box' | 'label';
+export type Stage = 'new' | 'quote_pending' | 'awarded' | 'in_production' | 'dispatched';
+
+/** One PO item as the screens see it. */
+export interface UItem {
+  id: string;
+  po: string;
+  pd: string; // PO date (iso)
+  kind: Kind;
+  code: string;
+  desc: string;
+  qty: number;
+  poRate: number;
+  rep: boolean;
+  artworkMissing: boolean;
+  vendor: string | null; // vendor key
+  usual: string | null;
+  vendorRate: number | null;
+  stage: Stage;
+  due: string; // iso, estimated when est
+  est: boolean;
+  hold: boolean;
+  delivered: boolean;
+  rem: string;
+  quotes: { vendor: string; rate: number | null }[];
+}
+
+export interface Vendor { key: string; name: string; kind: Kind; email: string }
+export interface Waiting { id: string; who: string; at: string; ids: string[] }
+export interface Slip { po: string; code: string; from: string; to: string; reason: string; at: string }
+export interface InboxMail { id: string; kind: string; from: string; subject: string; body: string; path: string | null; receivedAt: string }
+export interface Draft { vendorKey: string; to: string; subject: string; html: string }
+
+export interface Snapshot {
+  today: string;
+  vendors: Vendor[];
+  items: UItem[];
+  waiting: Waiting[];
+  slips: Slip[];
+  inbox: InboxMail[];
+  syncText: string;
+  customerName: string;
+  /** item code -> usual vendor key, for every item a vendor has printed before */
+  usualByCode: Record<string, string>;
+}
+
+export interface ImportRow {
+  code: string; desc: string; qty: number; poRate: number; expected: string | null;
+  kind: Kind; sr: number; rep: boolean; artworkMissing: boolean;
+}
+
+export interface Store {
+  mode: 'demo' | 'live';
+  load(): Promise<Snapshot>;
+  importPo(po: ParsedPo, rows: ImportRow[]): Promise<void>;
+  sendQuoteRequests(po: string, itemIds: string[], drafts: Draft[]): Promise<void>;
+  saveQuotes(q: { itemId: string; vendor: string; rate: number }[], inboxId?: string): Promise<void>;
+  award(a: { itemId: string; vendor: string; rate: number | null; decidedBy: string }[]): Promise<void>;
+  sendPo(po: string, kind: Kind, itemIds: string[], drafts: Draft[]): Promise<void>;
+  markArtwork(itemIds: string[]): Promise<void>;
+  recordDelivery(rows: { itemId: string; arrived: number }[]): Promise<void>;
+  setDue(itemId: string, date: string, reason: string): Promise<void>;
+  sendReminder(who: string, itemIds: string[], draft: Draft, send: boolean): Promise<void>;
+  logReply(w: Waiting, date: string, reason: string): Promise<void>;
+  addVendor(name: string, email: string, kind: Kind): Promise<void>;
+  markInboxDone(id: string): Promise<void>;
+  fetchPdf?(path: string): Promise<Uint8Array>;
+  /** demo only: make vendors reply to a quote request */
+  simulateReplies?(po: string): Promise<void>;
+}
+
+export const REASONS = ['Vendor delay', 'Biodeal artwork late', 'Material shortage', 'Biodeal changed the order', 'Other'];
+export const todayIso = () => new Date().toISOString().slice(0, 10);
