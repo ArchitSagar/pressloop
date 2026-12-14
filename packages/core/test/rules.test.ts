@@ -85,3 +85,16 @@ describe('labels, repeats and delays', () => {
     expect(daysLate('2026-12-10', '2026-12-14', '2026-12-12')).toBe(2);
   });
 });
+
+describe('plain-text table replies from Gmail', () => {
+  const flat = ['Item Code', 'RM/PM Material', 'Order Qty', 'Rate', 'PIC8201', 'PRT. CARTON RABESEC 20 TABLET (L72xW28xH60) MM', '7,000', '2',
+    'PIC8202', 'PRT. INNER CARTON LIVOZEN 10 (L90xW30xH48) MM', '10,000', '3', 'FPIC3302', 'PRT. CARTON NEUROVIT SYRUP 100 ML (L48xW48xH120) MM', '3,500', '2'].join('\r\n\r\n');
+  it('reads one rate per item when every cell is on its own line', () => {
+    const r = parseVendorReply('\n\n' + flat);
+    expect(r.rates).toEqual([{ code: 'PIC8201', rate: 2 }, { code: 'PIC8202', rate: 3 }, { code: 'FPIC3302', rate: 2 }]);
+  });
+  it('skips a row whose rate cell is blank instead of reading the quantity', () => {
+    const r = parseVendorReply('\n\n' + flat.replace('\r\n\r\n2', '').replace(/(PIC8201[^]*?7,000)\r\n\r\n2/, '$1'));
+    expect(r.rates.find((x) => x.code === 'PIC8201')).toBeUndefined();
+  });
+});

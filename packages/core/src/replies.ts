@@ -36,6 +36,35 @@ export function emailBody(raw: string): string {
 }
 
 /**
+ * Gmail's plain-text version of a table puts every cell on its own line:
+ * "Item Code / RM/PM Material / Order Qty / Rate / PIC8201 / desc / 7,000 / 2 / ...".
+ * Read it by the header order. A row is skipped when its cell count does not match the header.
+ */
+function parseFlatTable(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const lines = dropQuoted(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const h = lines.findIndex((l) => /^item\s*code$/i.test(l));
+  if (h < 0) return out;
+  let first = lines.findIndex((l, i) => i > h && /^[A-Z]{2,5}\d{2,5}(?:-\d{1,3})?$/.test(l));
+  if (first < 0) return out;
+  const cols = lines.slice(h, first);
+  const rateIdx = cols.findIndex((c) => /^rate\b/i.test(c));
+  if (rateIdx < 1) return out;
+  const isCode = (l: string) => /^[A-Z]{2,5}\d{2,5}(?:-\d{1,3})?$/.test(l);
+  while (first >= 0 && first < lines.length) {
+    let next = first + 1;
+    while (next < lines.length && !isCode(lines[next]!)) next++;
+    const cells = lines.slice(first + 1, next);
+    if (cells.length === cols.length - 1) {
+      const rate = Number((cells[rateIdx - 1] ?? '').replace(/[^\d.]/g, ''));
+      if (Number.isFinite(rate) && rate > 0) out.set(lines[first]!, rate);
+    }
+    first = next < lines.length ? next : -1;
+  }
+  return out;
+}
+
+/**
  * Read item rates from a vendor reply: an HTML table with a Rate column, or
  * plain lines like "PIC9201 1.32" / "PIC9201 - Rs 1.32". Quoted history is ignored.
  */
@@ -65,7 +94,8 @@ export function parseVendorReply(raw: string): ParsedReply {
       if (code && Number.isFinite(rate) && rate > 0) rates.set(code, rate);
     }
   } else {
-    for (const line of dropQuoted(stripHtml(body)).split(/\r?\n/)) {
+    for (const [k, v] of parseFlatTable(body)) rates.set(k, v);
+    if (!rates.size) for (const line of dropQuoted(stripHtml(body)).split(/\r?\n/)) {
       const code = CODE.exec(line)?.[1];
       if (!code) continue;
       const after = line.slice(line.indexOf(code) + code.length);

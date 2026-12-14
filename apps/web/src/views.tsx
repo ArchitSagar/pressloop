@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Select } from './controls';
 import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
 import { isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import cfgRaw from '../../../config/tenants/demo.json';
@@ -204,8 +205,44 @@ function MailReview({ c, mail }: { c: Ctx; mail: InboxMail }) {
 }
 
 function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
-  const vendor = c.snap.vendors.find((v) => mail.from.toLowerCase().includes(v.email.toLowerCase()) && v.email);
+  const boxVendors = c.snap.vendors.filter((v) => v.kind === 'box');
   const parsed = parseVendorReply('\n\n' + mail.body);
+  const isChase = /delivery date/i.test(mail.subject);
+  // Who sent it? Exact address, then the vendor name in the subject, then the usual vendor of a repeat item in the reply.
+  const guess = useMemo(() => {
+    const from = mail.from.toLowerCase();
+    const exact = c.snap.vendors.filter((v) => v.email && from === v.email.toLowerCase());
+    if (exact.length === 1) return exact[0]!.key;
+    const bySubject = c.snap.vendors.find((v) => mail.subject.toLowerCase().includes(v.name.toLowerCase()));
+    if (bySubject) return bySubject.key;
+    const code = c.snap.items.find((i) => i.rep && i.usual && mail.body.includes(i.code));
+    return code?.usual ?? '';
+  }, [mail, c.snap]);
+  const [pick, setPick] = useState(guess);
+  const vendor = c.snap.vendors.find((v) => v.key === pick);
+  const picker = (
+    <div className="vpick"><span className="mut">From</span>
+      <Select label="Which vendor sent this reply" value={pick} onChange={setPick} icon={<Truck size={16} aria-hidden="true" />}
+        options={[{ value: '', label: 'Choose the vendor' }, ...boxVendors.map((v) => ({ value: v.key, label: v.name }))]} /></div>
+  );
+  const dismiss = <button className="btn" onClick={() => void c.run(() => c.store.markInboxDone(mail.id))}><XI size={18} aria-hidden="true" />Dismiss</button>;
+
+  if (isChase) {
+    const w = c.snap.waiting.find((x) => vendor && x.who === vendor.name);
+    return (
+      <div className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}><b>{vendor?.name ?? mail.from}</b><span className="mut">{mail.subject}</span></div>
+        <blockquote className="quote">{mail.body.slice(0, 400)}</blockquote>
+        {picker}
+        <p className="mut">This looks like an answer to a delivery reminder, not a quotation. Read it, then set the new date.</p>
+        <div className="row">
+          <button className="btn pri" disabled={!w} title={w ? undefined : 'Pick the vendor you reminded first'} onClick={() => { if (w) { c.dlg({ t: 'reply', w }); void c.store.markInboxDone(mail.id); } }}><MessageSquareReply size={18} aria-hidden="true" />Set the new date</button>
+          {dismiss}
+        </div>
+      </div>
+    );
+  }
+
   const items = c.snap.items.filter((i) => i.kind === 'box' && i.stage === 'quote_pending' && !i.vendor);
   const wanted = items.filter((i) => !i.rep);
   const rows = wanted.map((i) => {
@@ -215,16 +252,17 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
     const bad = r ? r.rate > i.poRate * 3 || (med != null && r.rate > 5 * med) : false;
     return { i, rate: r?.rate ?? null, bad };
   }).filter((x) => parsed.rates.some((r) => r.code === x.i.code) || mail.body.includes(x.i.code));
-  if (!vendor) return <div className="card"><b>{mail.from}</b><p className="mut">Reply from an address that is not a vendor. Add the vendor first.</p></div>;
   const good = rows.filter((x) => x.rate != null && !x.bad);
   return (
     <div className="card">
-      <div className="row" style={{ justifyContent: 'space-between' }}><b>{vendor.name}</b><span className="mut">{mail.subject}</span></div>
+      <div className="row" style={{ justifyContent: 'space-between' }}><b>{vendor?.name ?? mail.from}</b><span className="mut">{mail.subject}</span></div>
+      {picker}
+      {!vendor && <p className="mut">Choose which vendor this reply is from so the rates are saved against the right one.</p>}
       <p className="mut">Rates read for {good.length} of {rows.length} items.</p>
       {rows.filter((x) => x.bad).map((x) => <p className="flag" key={x.i.id}>{x.i.code}: ₹{x.rate} looks too high. Check before using.</p>)}
       {rows.filter((x) => x.rate == null).map((x) => <p className="flag" key={x.i.id}>{x.i.code}: no rate found in the reply.</p>)}
-      <div className="row"><button className="btn pri" disabled={!good.length} onClick={() => void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.')}><SaveI size={18} aria-hidden="true" />Save rates that are OK</button>
-        <button className="btn" onClick={() => void c.run(() => c.store.markInboxDone(mail.id))}><XI size={18} aria-hidden="true" />Dismiss</button></div>
+      <div className="row"><button className="btn pri" disabled={!vendor || !good.length} title={!vendor ? 'Choose the vendor first' : undefined} onClick={() => vendor && void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.')}><SaveI size={18} aria-hidden="true" />Save rates that are OK</button>
+        {dismiss}</div>
     </div>
   );
 }

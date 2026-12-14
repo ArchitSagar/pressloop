@@ -90,30 +90,62 @@ function Reply({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'reply' }> }) {
   );
 }
 
-function QuoteMail({ c, k, v, its, on, setOn, onDraft }: { c: Ctx; k: number; v: { key: string; name: string; email: string }; its: UItem[]; on: boolean; setOn(b: boolean): void; onDraft(x: Draft): void }) {
-  const f = useDraft(v.email, `Quotation request · ${its.length} items`, `Hello ${v.name},\n\nPlease share the quotation.`);
+function QuoteMail({ po, k, v, its, skip, toggleItem, on, setOn, onDraft }: {
+  po: string; k: number; v: { key: string; name: string; email: string }; its: UItem[]; skip: Record<string, boolean>; toggleItem(id: string): void;
+  on: boolean; setOn(b: boolean): void; onDraft(x: Draft): void;
+}) {
+  const f = useDraft(v.email, `Quotation request ${po} · ${v.name}`, `Hello ${v.name},\n\nPlease share the quotation.`);
+  const chosen = its.filter((i) => !skip[`${v.key}|${i.id}`]);
   const cols = ['Item Code', 'RM/PM Material', 'ORDER QTY'];
-  const rows = its.map((i) => [i.code, i.desc, i.qty]);
+  const rows = chosen.map((i) => [i.code, i.desc, i.qty]);
   const outro = `Please reply with the rate for each item.\n\n${SIGN}`;
   onDraft({ vendorKey: v.key, to: f.t, subject: f.s, html: mailHtml(f.i, cols, rows, outro) });
-  const head = <label className="chk"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} aria-label={`Send to ${v.name}`} /> <b>{v.name}</b> · {its.length} items{its.some((i) => i.rep) ? ` (${its.filter((i) => i.rep).length} repeat, usual vendor)` : ''}</label>;
-  void c;
-  return <MailBlock k={k} head={head} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} />;
+  const head = (
+    <div className="qhead">
+      <button type="button" role="switch" aria-checked={on} className={`sw ${on ? 'on' : ''}`} onClick={() => setOn(!on)} aria-label={`Send a quote request to ${v.name}`}><span /></button>
+      <div className="grow"><b>{v.name}</b><small>{on ? `${chosen.length} of ${its.length} items${its.some((i) => i.rep) ? ' · includes a repeat item for their usual vendor' : ''}` : 'Skipped. No email will go to this vendor.'}</small></div>
+    </div>
+  );
+  return (
+    <div className={`qv ${on ? '' : 'off'}`}>
+      {head}
+      {on && (
+        <>
+          <div className="chips" role="group" aria-label={`Items to ask ${v.name}`}>
+            {its.map((i) => {
+              const sel = !skip[`${v.key}|${i.id}`];
+              return <button key={i.id} type="button" className="chip" aria-pressed={sel} onClick={() => toggleItem(`${v.key}|${i.id}`)}><span className="ck" aria-hidden="true">{sel && <Check size={14} />}</span>{i.code}{i.rep ? ' (repeat)' : ''}</button>;
+            })}
+          </div>
+          {chosen.length === 0 ? <p className="mut emptyline">Pick at least one item, or switch this vendor off.</p>
+            : <MailBlock k={k} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} />}
+        </>
+      )}
+    </div>
+  );
 }
 
 function Quote({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'quote' }> }) {
   const its = c.snap.items.filter((i) => i.po === d.po && i.kind === 'box' && !i.delivered);
   const vs = c.snap.vendors.filter((v) => v.kind === 'box');
   const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(vs.map((v) => [v.key, true])));
+  const [skip, setSkip] = useState<Record<string, boolean>>({});
   const drafts: Record<string, Draft> = {};
+  const forVendor = (v: { key: string }) => its.filter((i) => !i.rep || i.usual === v.key);
+  const live = vs.filter((v) => on[v.key] && forVendor(v).some((i) => !skip[`${v.key}|${i.id}`]));
+  const n = live.length;
   return (
-    <Dlg title={`Review ${vs.length} quote emails`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!vs.some((v) => on[v.key])} title={vs.some((v) => on[v.key]) ? undefined : 'Tick at least one vendor'} onClick={() => {
-      const chosen = vs.filter((v) => on[v.key]);
+    <Dlg title={`Review ${vs.length} quote emails`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!n} onClick={() => {
+      const ids = new Set<string>();
+      live.forEach((v) => forVendor(v).filter((i) => !skip[`${v.key}|${i.id}`] && !i.rep).forEach((i) => ids.add(i.id)));
       c.dlg(null);
-      void c.run(() => c.store.sendQuoteRequests(d.po, its.filter((i) => !i.rep).map((i) => i.id), chosen.map((v) => drafts[v.key]!)), `${chosen.length} quote email${chosen.length > 1 ? 's' : ''} queued. Waiting for rates.`);
-    }}><SendIcon size={18} aria-hidden="true" />{c.store.mode === 'demo' ? 'Send emails (demo)' : 'Send emails'}</button></>}>
-      <p className="mut">No rates and no Biodeal name. Repeat items go only to their usual vendor. New items go to all vendors. Edit anything, untick a vendor to skip it.</p>
-      {vs.map((v, k) => <QuoteMail key={v.key} c={c} k={k} v={v} its={its.filter((i) => !i.rep || i.usual === v.key)} on={!!on[v.key]} setOn={(b) => setOn({ ...on, [v.key]: b })} onDraft={(x) => { drafts[v.key] = x; }} />)}
+      void c.run(() => c.store.sendQuoteRequests(d.po, [...ids], live.map((v) => drafts[v.key]!)), `${n} quote email${n > 1 ? 's' : ''} queued. Waiting for rates.`);
+    }}><SendIcon size={18} aria-hidden="true" />{n ? `Send ${n} email${n > 1 ? 's' : ''}` : 'Pick a vendor'}{c.store.mode === 'demo' ? ' (demo)' : ''}</button></>}>
+      <p className="mut">No rates and no Biodeal name. Repeat items go only to their usual vendor, new items to all vendors. Switch a vendor off, or untick single items, to leave them out.</p>
+      {vs.map((v, k) => (
+        <QuoteMail key={v.key} po={d.po} k={k} v={v} its={forVendor(v)} skip={skip} toggleItem={(key) => setSkip((p) => ({ ...p, [key]: !p[key] }))}
+          on={!!on[v.key]} setOn={(b) => setOn({ ...on, [v.key]: b })} onDraft={(x) => { drafts[v.key] = x; }} />
+      ))}
     </Dlg>
   );
 }
@@ -172,10 +204,10 @@ function Award({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'award' }> }) {
 }
 
 function SendMail({ c, k, vname, its, kind, onDraft, email }: { c: Ctx; k: number; vname: string; its: UItem[]; kind: Kind; onDraft(x: Draft): void; email: string; vkey: string }) {
-  const f = useDraft(email, `Purchase order ${its[0]?.po} · ${its.length} items`, `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
+  const f = useDraft(email, `Purchase order ${its[0]?.po} · ${vname}`, `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
   const cols = ['Item Code', 'RM/PM Material', 'ORDER QTY', 'Rate (₹)', 'Delivery'];
   const rows = its.map((i) => [i.code, i.desc, i.qty, i.vendorRate != null ? String(i.vendorRate) : kind === 'label' ? 'Fixed rate' : '-', fmt(i.due)]);
-  const outro = `PO PDF attached.\n\n${SIGN}`;
+  const outro = `Please confirm the delivery dates.\n\n${SIGN}`;
   onDraft({ vendorKey: its[0]?.vendor ?? '', to: f.t, subject: f.s, html: mailHtml(f.i, cols, rows, outro) });
   void c;
   return <MailBlock k={k} head={<b>{vname} · {its.length} items</b>} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} />;
