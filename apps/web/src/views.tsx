@@ -11,7 +11,7 @@ import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 const cfg = validateConfig(cfgRaw);
 const BTN_ICON: Record<string, ReactNode> = {
   'Review PO': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
-  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />,
+  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />,
   'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />, 'Demo: simulate vendor replies': <Mail size={18} />,
 };
 const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
@@ -34,7 +34,7 @@ export function Today({ c }: { c: Ctx }) {
   const todo: { ic: string; e: string; t: string; s: string; b: string; pri: number; run: () => void; primary?: boolean }[] = [];
   poMails.forEach((x) => todo.push({ ic: 'biodeal', e: '✉', t: `New Biodeal PO arrived: ${x.subject}`, s: 'Read from the email PDF. Check it and create the PO.', b: 'Review PO', pri: 3, primary: true, run: () => c.go('inbox') }));
   P.forEach((p) => p.jobs.forEach((j) => {
-    if (j.who === 'you') todo.push({ ic: 'you', e: '✎', t: `${p.id} · ${KN[j.kind]}: ${j.msg}`, s: `${j.open.length} items` + (j.late ? ` · ${j.late} days late` : ''), b: 'Open PO', pri: j.late ? 1 : 0, run: () => c.go('po', p.id) });
+    if (j.who === 'you') todo.push({ ic: 'you', e: '✎', t: `${p.id} · ${KN[j.kind]}: ${j.msg}`, s: `${j.open.length} items` + (j.late ? ` · ${j.late} days late` : ''), b: j.act === 'award' ? 'Choose vendors' : 'Open PO', pri: j.act === 'award' ? 2 : j.late ? 1 : 0, primary: j.act === 'award', run: () => j.act === 'award' ? c.dlg({ t: 'award', po: p.id }) : c.go('po', p.id) });
   }));
   const byV: Record<string, { pos: Set<string>; w: number; ids: string[] }> = {};
   P.forEach((p) => p.jobs.forEach((j) => {
@@ -54,11 +54,13 @@ export function Today({ c }: { c: Ctx }) {
   const next7 = op.filter((p) => p.due && p.dd >= 0 && p.dd <= 7).sort((a, b) => a.dd - b.dd).slice(0, 6);
   const goto = (st: string) => { c.setFlt({ q: '', type: 'all', st }); c.go('pos'); };
   const heading = new Date(snap.today + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const chases = (() => { const g = new Map<string, { w: (typeof snap.waiting)[number]; n: number }>(); snap.waiting.forEach((w) => { const k = w.who + '|' + [...w.ids].sort().join(','); const e = g.get(k); if (e) e.n++; else g.set(k, { w, n: 1 }); }); return [...g.values()]; })();
   return (
     <>
       <h1>{heading}</h1>
-      <p className="sub">{late.length ? `${late.length} PO${late.length === 1 ? ' is' : 's are'} late${worst ? `, ${worst.id} is the oldest at ${worst.late} days` : ''}.` : 'Nothing is late today.'} {you.length === 1 ? '1 needs' : `${you.length} need`} a step from you.</p>
+      <p className="sub">{late.length ? `${late.length} PO${late.length === 1 ? ' is' : 's are'} late${worst ? `, ${worst.id} is the oldest at ${worst.late} days` : ''}.` : 'Nothing is late today.'} {you.length === 0 ? 'Nothing needs a step from you.' : you.length === 1 ? '1 PO needs a step from you.' : `${you.length} POs need a step from you.`}</p>
       <div className="kpis">
+        <button className="kpi" onClick={() => goto('open')}><b>{op.length}</b><span>Total open POs</span></button>
         <button className="kpi bad" onClick={() => goto('late')}><b>{late.length}</b><span>POs late</span></button>
         <button className="kpi warn" onClick={() => goto('soon')}><b>{soon.length}</b><span>Due in next 3 days</span></button>
         <button className="kpi info" onClick={() => goto('bio')}><b>{bio.length}</b><span>Waiting on Biodeal</span></button>
@@ -70,8 +72,8 @@ export function Today({ c }: { c: Ctx }) {
         )) : <div className="card empty">Nothing needs you right now.</div>}
       </div></section>
       <section><h2>Waiting for replies</h2>
-        {snap.waiting.length ? <div className="stack">{snap.waiting.map((w) => (
-          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}><MessageSquareReply size={18} aria-hidden="true" />Log reply</button>}</div>
+        {chases.length ? <div className="stack">{chases.map(({ w, n }) => (
+          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {n > 1 ? `${n} times, last ${w.at}` : w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}><MessageSquareReply size={18} aria-hidden="true" />Log reply</button>}</div>
         ))}</div> : <div className="card empty">No open chases. Reminders you send appear here until a vendor replies.</div>}
       </section>
       <section><h2>Due in the next 7 days</h2>
@@ -219,6 +221,7 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
     return code?.usual ?? '';
   }, [mail, c.snap]);
   const [pick, setPick] = useState(guess);
+  const [allow, setAllow] = useState<Set<string>>(new Set());
   const vendor = c.snap.vendors.find((v) => v.key === pick);
   const picker = (
     <div className="vpick"><span className="mut">From</span>
@@ -252,13 +255,13 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
     const bad = r ? r.rate > i.poRate * 3 || (med != null && r.rate > 5 * med) : false;
     return { i, rate: r?.rate ?? null, bad };
   }).filter((x) => parsed.rates.some((r) => r.code === x.i.code) || mail.body.includes(x.i.code));
-  const good = rows.filter((x) => x.rate != null && !x.bad);
+  const good = rows.filter((x) => x.rate != null && (!x.bad || allow.has(x.i.id)));
   return (
     <div className="card">
       <div className="row" style={{ justifyContent: 'space-between' }}><b>{vendor?.name ?? mail.from}</b><span className="mut">{mail.subject}</span></div>
       {picker}
       {!vendor && <p className="mut">Choose which vendor this reply is from so the rates are saved against the right one.</p>}
-      <p className="mut">Rates read for {good.length} of {rows.length} items. All rates are per piece.</p>
+      <p className="mut">Rates read for {good.length} of {rows.length} items. All rates are per piece. Saving stores every rate marked OK or accepted. Rates that look too high or are missing are left out until you accept them.</p>
       <div className="tblwrap"><table className="rtbl">
         <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">PO rate</th><th className="num">Their rate</th><th>Check</th></tr></thead>
         <tbody>{rows.map((x) => (
@@ -267,10 +270,12 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
             <td className="num">{x.i.qty.toLocaleString('en-IN')}</td>
             <td className="num">₹{x.i.poRate}</td>
             <td className="num"><b>{x.rate != null ? `₹${x.rate}` : '—'}</b></td>
-            <td>{x.rate == null ? 'No rate found' : x.bad ? 'Looks too high' : 'OK'}</td>
+            <td>{x.rate == null ? 'No rate found' : x.bad ? (allow.has(x.i.id)
+              ? <button className="btn sm" onClick={() => setAllow((s) => { const n = new Set(s); n.delete(x.i.id); return n; })}><Check size={16} aria-hidden="true" />Accepted. Undo</button>
+              : <><span>Looks too high</span> <button className="btn sm" onClick={() => setAllow((s) => new Set(s).add(x.i.id))}>Accept anyway</button></>) : 'OK'}</td>
           </tr>))}</tbody>
       </table></div>
-      <div className="row"><button className="btn pri" disabled={!vendor || !good.length} title={!vendor ? 'Choose the vendor first' : undefined} onClick={() => vendor && void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.')}><SaveI size={18} aria-hidden="true" />Save rates that are OK</button>
+      <div className="row"><button className="btn pri" disabled={!vendor || !good.length} title={!vendor ? 'Choose the vendor first' : undefined} onClick={() => vendor && void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.').then(() => c.dlg({ t: 'award', po: good[0]!.i.po }))}><SaveI size={18} aria-hidden="true" />Save {good.length} rate{good.length === 1 ? '' : 's'}</button>
         {dismiss}</div>
     </div>
   );

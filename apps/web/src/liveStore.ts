@@ -67,7 +67,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         .limit(2000);
       const qSt = db.from('item_steps').select('po_item_id,step,done_at').not('done_at', 'is', null).limit(10000);
       const qAu = db.from('audit_log').select('id,action,detail,at').in('action', ['chase.sent', 'chase.replied']).order('id', { ascending: false }).limit(300);
-      const qDc = db.from('delivery_changes').select('old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
+      const qDc = db.from('delivery_changes').select('po_item_id,old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
       const qIb = db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
       const qUs = db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
       const qSync = db.from('audit_log').select('at').eq('action', 'sheet.synced').order('id', { ascending: false }).limit(1);
@@ -96,8 +96,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
 
       const { data: au } = rAu;
       const replied = new Set((au ?? []).filter((a: Row) => a.action === 'chase.replied').map((a: Row) => String(a.detail?.ref)));
+      // A chase is answered once a new date was logged for its items after it was sent.
+      const lastDate = new Map<string, number>();
+      for (const d of rDc.data ?? []) { const t = Date.parse(d.changed_at); if (t > (lastDate.get(d.po_item_id) ?? 0)) lastDate.set(d.po_item_id, t); }
       const waiting = (au ?? []).filter((a: Row) => a.action === 'chase.sent' && !replied.has(String(a.id)))
-        .map((a: Row) => ({ id: String(a.id), who: a.detail?.who ?? '', at: new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), ids: a.detail?.ids ?? [] }));
+        .map((a: Row) => ({ a, ids: ((a.detail?.ids ?? []) as string[]).filter((id) => (lastDate.get(id) ?? 0) < Date.parse(a.at)) }))
+        .filter((x) => x.ids.length > 0 || (x.a.detail?.ids ?? []).length === 0)
+        .map(({ a, ids }) => ({ id: String(a.id), who: a.detail?.who ?? '', at: new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }), ids }));
 
       const { data: dc } = rDc;
       const slips = (dc ?? []).map((d: Row) => ({ po: d.po_items?.purchase_orders?.po_number ?? '', code: d.po_items?.items?.code ?? '', from: d.old_date ?? d.new_date, to: d.new_date, reason: d.reason ?? 'No reason given', at: String(d.changed_at).slice(0, 10) }));

@@ -75,4 +75,4 @@ export interface Store {
 }
 
 export const REASONS = ['Vendor delay', 'Biodeal artwork late', 'Material shortage', 'Biodeal changed the order', 'Other'];
-export const todayIso = () => new Date().toISOString().slice(0, 10);
+export const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
