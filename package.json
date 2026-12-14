@@ -1,0 +1,11 @@
+{
+  "name": "pressloop",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "npm test -w @pressloop/core",
+    "typecheck": "npm run typecheck -w @pressloop/core",
+    "fixtures": "python3 tools/gen_fixtures.py"
+  }
+}

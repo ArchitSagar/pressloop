@@ -1,0 +1,57 @@
+{
+  "tenantKey": "demo",
+  "businessName": "Demo Print and Pack Pvt Ltd",
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "customer": {
+    "key": "biodeal",
+    "name": "BIOTEST PHARMACEUTICALS LIMITED",
+    "parser": "biodeal-po-v1",
+    "poNumberPattern": "^BTPO\\d+$"
+  },
+  "itemTypes": {
+    "carton": {
+      "label": "Cartons",
+      "codePrefixes": ["PIC", "FPIC", "APIC", "PTOC"],
+      "pricing": "quoted",
+      "steps": ["Paper OK", "Printed", "Drip off/UV", "Cutting", "Pasting", "Dispatch"]
+    },
+    "label": {
+      "label": "Labels",
+      "codePrefixes": ["LAB"],
+      "pricing": "fixed",
+      "steps": ["Printed", "Dispatch"]
+    }
+  },
+  "vendors": [
+    { "key": "alpha", "name": "ALPHA CARTONS", "type": "carton", "email": "alpha@example.test", "active": true },
+    { "key": "beta", "name": "BETA PACKAGING", "type": "carton", "email": "beta@example.test", "active": true },
+    { "key": "gamma", "name": "GAMMA PRINTPACK", "type": "carton", "email": "gamma@example.test", "active": true },
+    {
+      "key": "labelworks", "name": "LABELWORKS", "type": "label", "email": "labelworks@example.test", "active": true,
+      "slabs": [
+        { "upToQty": 5000, "rate": 0.36 },
+        { "upToQty": 20000, "rate": 0.25 },
+        { "upToQty": 1000000, "rate": 0.16 }
+      ]
+    }
+  ],
+  "award": {
+    "rule": "lowest-rate",
+    "tieBreakers": ["fewest-open-items", "least-delay"]
+  },
+  "reminders": { "channel": "gmail", "delayGraceDays": 0 },
+  "emailTemplates": {
+    "quoteRequest": {
+      "subject": "Request for quotation - {{count}} items",
+      "columns": ["Item Code", "RM/PM Material", "ORDER QTY"]
+    },
+    "purchaseOrder": {
+      "subject": "Purchase order {{poNumber}}",
+      "columns": ["Item Code", "RM/PM Material", "ORDER QTY", "RATE", "DELIVERY DATE"]
+    },
+    "chase": {
+      "subject": "Delivery update needed - {{count}} items past due"
+    }
+  }
+}

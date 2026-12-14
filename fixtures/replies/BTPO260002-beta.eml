@@ -1,0 +1,7 @@
+From: BETA PACKAGING <beta@example.test>
+To: owner@example.test
+Subject: RE: Request for quotation - 4 items
+Date: Tue, 8 Dec 2026 12:30:00 +0530
+Content-Type: text/html; charset=utf-8
+
+<div>Dear Sir, our rates are below.</div><table border='1'><tr><th>Item Code</th><th>RM/PM Material</th><th>ORDER QTY</th><th>RATE</th></tr><tr><td>PIC9201</td><td>PRT. CARTON NOVASPRAY NASAL SPRAY</td><td>2,700</td><td>1.30</td></tr><tr><td>PIC9202</td><td>PRT. CARTON NOVASPRAY AZ NASAL SPRAY</td><td>2,700</td><td>1.35</td></tr><tr><td>PIC9203</td><td>PRT. CARTON LUMIRO 400</td><td>4,033</td><td>1.30</td></tr><tr><td>PIC9204</td><td>PRT. CARTON LUMIRO 200</td><td>4,033</td><td>1.26</td></tr><tr><td>APIC0801</td><td>PRT.CTN.OPENDEAL MINT NASAL SPRAY</td><td>3,700</td><td>2.80</td></tr><tr><td>PTOC501</td><td>PRT. OUTER CARTON ZENTRA 10 TABLETS</td><td>1,400</td><td>7.80</td></tr></table><div>Regards</div><div>On Tue, 8 Dec 2026 at 10:15, Demo Print and Pack &lt;owner@example.test&gt; wrote:<blockquote><table><tr><th>Item Code</th><th>RM/PM Material</th><th>ORDER QTY</th></tr><tr><td>PIC9999</td><td>OLD QUOTED ROW</td><td>1</td></tr></table></blockquote></div>

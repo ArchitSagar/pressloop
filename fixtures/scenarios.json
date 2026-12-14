@@ -1,0 +1,75 @@
+{
+  "asOf": "2026-12-14",
+  "note": "All data is fake. Item codes in history are 'printed before'; others are new.",
+  "history": {
+    "usualVendors": {
+      "PIC9101": "alpha",
+      "FPIC0901": "gamma",
+      "LAB6001": "labelworks",
+      "LAB6002": "labelworks",
+      "PIC9301": "alpha",
+      "PIC9302": "alpha",
+      "FPIC0902": "beta"
+    }
+  },
+  "artworkMissing": [
+    "PIC9204",
+    "LAB6105"
+  ],
+  "openItemsByVendor": {
+    "alpha": 3,
+    "beta": 5,
+    "gamma": 5
+  },
+  "delayDaysByVendor": {
+    "alpha": 4,
+    "beta": 1,
+    "gamma": 0
+  },
+  "expectations": {
+    "BTPO260001": {
+      "items": 7,
+      "cartons": 4,
+      "labels": 3,
+      "new": [
+        "PIC9102",
+        "PIC9103",
+        "LAB6003"
+      ]
+    },
+    "BTPO260002": {
+      "items": 6,
+      "cartons": 6,
+      "labels": 0,
+      "winners": {
+        "PIC9201": "alpha",
+        "PIC9202": "alpha",
+        "PIC9203": "alpha",
+        "PIC9204": "beta",
+        "APIC0801": "alpha",
+        "PTOC501": "alpha"
+      },
+      "tieNotes": {
+        "PIC9201": "alpha+beta tie at 1.30, alpha has fewer open items",
+        "APIC0801": "alpha+beta tie at 2.80, alpha has fewer open items"
+      }
+    },
+    "BTPO260003": {
+      "items": 22,
+      "cartons": 0,
+      "labels": 22,
+      "pages": 2
+    },
+    "BTPO260004": {
+      "items": 4,
+      "cartons": 4,
+      "labels": 0,
+      "lateVsDelivery": "10-Dec-26"
+    },
+    "BTPO260005": {
+      "items": 4,
+      "cartons": 2,
+      "labels": 2
+    }
+  }
+}
