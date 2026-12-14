@@ -1,7 +1,7 @@
 import type { Model } from './model';
 import type { Kind, Snapshot, Store, Waiting } from './store';
 
-export type View = 'today' | 'pos' | 'tracker' | 'po' | 'inbox' | 'vendors' | 'insights' | 'settings';
+export type View = 'today' | 'pos' | 'tracker' | 'po' | 'inbox' | 'vendors' | 'insights' | 'settings' | 'sheet';
 export type DlgState =
   | { t: 'remind'; who: string; po?: string }
   | { t: 'date'; id: string }
@@ -10,7 +10,9 @@ export type DlgState =
   | { t: 'award'; po: string }
   | { t: 'send'; po: string; kind: Kind }
   | { t: 'deliver'; po: string; kind: Kind }
-  | { t: 'vendor' };
+  | { t: 'vendor' }
+  | { t: 'vendorEdit'; key: string };
+export interface TkFlt { q: string; type: 'all' | Kind; st: 'open' | 'late' | 'done'; vendor: string; stuck: string }
 export interface Flt { q: string; type: 'all' | Kind; st: string }
 export interface Ctx {
   snap: Snapshot;
@@ -24,4 +26,6 @@ export interface Ctx {
   flt: Flt;
   setFlt(f: Flt): void;
   poId: string | null;
+  tf: TkFlt;
+  setTf(f: TkFlt): void;
 }

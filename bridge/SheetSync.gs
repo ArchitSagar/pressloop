@@ -101,5 +101,5 @@ function syncSheet() {
   if (out.length) sh.getRange(2, 1, out.length, W).setValues(out);
   sh.hideColumns(H['id'] + 1, 3);
   sh.setFrozenRows(1);
-  rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, action: 'sheet.synced', entity: 'sheet', detail: { rows: out.length } });
+  rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, action: 'sheet.synced', entity: 'sheet', detail: { rows: out.length, url: ss.getUrl() } });
 }

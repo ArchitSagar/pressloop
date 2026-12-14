@@ -1,0 +1,273 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { ArrowRight, CheckCircle2, ExternalLink, FileSpreadsheet, LogOut, Mail, Monitor, Moon, Pencil, Plus, Search, Sun, Truck } from 'lucide-react';
+import { validateConfig } from '@pressloop/core';
+import cfgRaw from '../../../config/tenants/demo.json';
+import type { Ctx } from './ctx';
+import { D, daysBetween, fmt } from './model';
+import { Select } from './controls';
+import { stepsOf, stuckOf } from './tracker';
+import { useTheme } from './theme';
+import type { Kind, UItem } from './store';
+
+const cfg = validateConfig(cfgRaw);
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A bar chart where every row opens the list behind it. */
+function Bars({ rows, tone = 'var(--brand)', onPick, label }: { rows: { k: string; n: number; sub?: string }[]; tone?: string; onPick: (k: string) => void; label: string }) {
+  const mx = Math.max(1, ...rows.map((r) => r.n));
+  if (!rows.length) return null;
+  return (
+    <ul className="cbars" aria-label={label}>
+      {rows.map((r) => (
+        <li key={r.k}>
+          <button className="cbar" onClick={() => onPick(r.k)}>
+            <span className="lbl">{r.k}</span>
+            <span className="trk"><span className="fill" style={{ width: `${(r.n / mx) * 100}%`, background: tone }} /></span>
+            <span className="n">{r.n}{r.sub ? <small>{r.sub}</small> : null}</span>
+            <ArrowRight size={16} aria-hidden="true" className="go" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Insights({ c }: { c: Ctx }) {
+  const { snap, m } = c;
+  const today = D(snap.today);
+  const [reason, setReason] = useState<string | null>(null);
+  const toTracker = (patch: Partial<Ctx['tf']>) => { c.setTf({ q: '', type: 'all', st: 'open', vendor: 'all', stuck: '', ...patch }); c.go('tracker'); };
+  const open = snap.items.filter((i) => !i.delivered);
+  const lateDays = (i: UItem) => (i.hold ? 0 : Math.max(0, daysBetween(today, D(i.due))));
+
+  const lateBy = snap.vendors.map((v) => {
+    const l = open.filter((i) => i.vendor === v.key && lateDays(i) > 0);
+    return { v, n: l.length, avg: l.length ? Math.round(l.reduce((a, i) => a + lateDays(i), 0) / l.length) : 0 };
+  }).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+
+  const stuck = useMemo(() => {
+    const mp = new Map<string, number>();
+    open.filter((i) => !i.hold).forEach((i) => mp.set(stuckOf(i), (mp.get(stuckOf(i)) ?? 0) + 1));
+    return [...mp].map(([k, n]) => ({ k, n })).sort((a, b) => b.n - a.n);
+  }, [open]);
+
+  const reasons = useMemo(() => {
+    const mp = new Map<string, typeof snap.slips>();
+    snap.slips.forEach((s) => mp.set(s.reason, [...(mp.get(s.reason) ?? []), s]));
+    return [...mp].map(([k, v]) => ({ k, n: v.length, list: v })).sort((a, b) => b.n - a.n);
+  }, [snap.slips]);
+
+  const score = snap.vendors.map((v) => {
+    const done = snap.items.filter((i) => i.vendor === v.key && i.delivered && i.deliveredOn);
+    const onTime = done.filter((i) => i.deliveredOn! <= i.due).length;
+    const lateDone = done.filter((i) => i.deliveredOn! > i.due);
+    const resp = snap.quoteResp?.find((r) => r.vendor === v.key);
+    return {
+      v, open: open.filter((i) => i.vendor === v.key).length, late: open.filter((i) => i.vendor === v.key && lateDays(i) > 0).length,
+      done: done.length, pct: done.length ? Math.round((onTime / done.length) * 100) : null,
+      avgLate: lateDone.length ? Math.round(lateDone.reduce((a, i) => a + daysBetween(D(i.due), D(i.deliveredOn!)), 0) / lateDone.length) : 0,
+      resp: resp ? resp.hours : null,
+    };
+  }).filter((r) => r.v.kind === 'box' || r.open || r.done);
+
+  const priced = snap.items.filter((i) => i.vendorRate != null);
+  const profitOf = (i: UItem) => (i.poRate - i.vendorRate!) * i.qty;
+  const byMonth = useMemo(() => {
+    const mp = new Map<string, { p: number; sell: number; n: number }>();
+    priced.forEach((i) => { const k = i.pd.slice(0, 7); const e = mp.get(k) ?? { p: 0, sell: 0, n: 0 }; e.p += profitOf(i); e.sell += i.poRate * i.qty; e.n++; mp.set(k, e); });
+    return [...mp].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([k, e]) => ({ k, ...e }));
+  }, [priced]);
+  const byPo = useMemo(() => {
+    const mp = new Map<string, { p: number; sell: number; n: number }>();
+    priced.forEach((i) => { const e = mp.get(i.po) ?? { p: 0, sell: 0, n: 0 }; e.p += profitOf(i); e.sell += i.poRate * i.qty; e.n++; mp.set(i.po, e); });
+    return [...mp].map(([k, e]) => ({ k, ...e })).sort((a, b) => b.p - a.p).slice(0, 8);
+  }, [priced]);
+
+  return (
+    <>
+      <h1>Insights</h1>
+      <p className="sub">Tap any bar or row to see the items behind it.</p>
+      <div className="pocards">
+        <section className="card">
+          <h2>Late items by vendor</h2>
+          {lateBy.length ? <Bars label="Late items by vendor" tone="var(--bad)" rows={lateBy.map((x) => ({ k: x.v.name, n: x.n, sub: ` · ${x.avg}d avg` }))}
+            onPick={(k) => toTracker({ vendor: lateBy.find((x) => x.v.name === k)!.v.key, st: 'late' })} /> : <p className="mut">Nothing is late.</p>}
+        </section>
+        <section className="card">
+          <h2>Where open items are stuck</h2>
+          <Bars label="Open items by stuck point" tone="var(--warn)" rows={stuck} onPick={(k) => toTracker({ stuck: k })} />
+          {!stuck.length && <p className="mut">No open items.</p>}
+        </section>
+        <section className="card">
+          <h2>Why dates were moved</h2>
+          {reasons.length ? <>
+            <Bars label="Reasons for moving a date" tone="var(--info)" rows={reasons} onPick={(k) => setReason(reason === k ? null : k)} />
+            {reason && <div className="drill"><p className="mut">{reason}</p>
+              <ul>{reasons.find((r) => r.k === reason)!.list.map((s, n) => (
+                <li key={n}><button className="link" onClick={() => c.go('po', s.po)}>{s.po} · {s.code}</button> <span className="mut">{fmt(s.from)} to {fmt(s.to)}</span></li>))}</ul></div>}
+          </> : <p className="mut">No date changes yet. Reasons appear here when you move a delivery date.</p>}
+        </section>
+      </div>
+
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Vendor scorecard</h2>
+        <div className="tw"><table className="sc">
+          <thead><tr><th>Vendor</th><th className="num">Open</th><th className="num">Late now</th><th className="num">On time</th><th className="num">Avg days late</th><th className="num">Quote reply</th></tr></thead>
+          <tbody>{score.map((r) => (
+            <tr key={r.v.key}>
+              <th scope="row"><button className="link" onClick={() => toTracker({ vendor: r.v.key })}>{r.v.name}</button></th>
+              <td className="num">{r.open}</td>
+              <td className="num">{r.late ? <button className="link bad" onClick={() => toTracker({ vendor: r.v.key, st: 'late' })}>{r.late}</button> : 0}</td>
+              <td className="num">{r.pct == null ? <span className="mut">No deliveries yet</span> : `${r.pct}% of ${r.done}`}</td>
+              <td className="num">{r.pct == null ? <span className="mut">-</span> : r.avgLate}</td>
+              <td className="num">{r.resp == null ? <span className="mut">{r.v.kind === 'label' ? 'Fixed price' : '-'}</span> : r.resp < 1 ? `${Math.max(1, Math.round(r.resp * 60))} min` : r.resp < 48 ? `${r.resp.toFixed(1)} h` : `${(r.resp / 24).toFixed(1)} days`}</td>
+            </tr>))}</tbody>
+        </table></div>
+        <p className="mut sm">On time counts delivered items shipped on or before the due date. Quote reply is the average wait from your request to their first rate.</p>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Profit</h2>
+        {priced.length ? <div className="pocards">
+          <div><h3>By month of PO date</h3>
+            <table className="sc"><thead><tr><th>Month</th><th className="num">Profit</th><th className="num">Margin</th></tr></thead>
+              <tbody>{byMonth.map((r) => <tr key={r.k}><th scope="row">{MON[Number(r.k.slice(5)) - 1]} {r.k.slice(0, 4)}</th><td className="num"><b>{inr(r.p)}</b></td><td className="num">{r.sell ? ((r.p / r.sell) * 100).toFixed(1) : 0}%</td></tr>)}</tbody></table></div>
+          <div><h3>Best POs</h3>
+            <table className="sc"><thead><tr><th>PO</th><th className="num">Profit</th><th className="num">Margin</th></tr></thead>
+              <tbody>{byPo.map((r) => <tr key={r.k}><th scope="row"><button className="link" onClick={() => c.go('po', r.k)}>{r.k}</button></th><td className="num"><b>{inr(r.p)}</b></td><td className="num">{r.sell ? ((r.p / r.sell) * 100).toFixed(1) : 0}%</td></tr>)}</tbody></table></div>
+        </div> : <p className="mut">Profit appears once vendors are chosen. It is the PO rate minus the vendor rate, times the quantity.</p>}
+        {priced.length > 0 && <p className="mut sm">Only items with a vendor rate are counted: {priced.length} of {snap.items.length}.</p>}
+      </section>
+      <p className="mut sm" style={{ marginTop: 8 }}>{m.pos.length} POs in total.</p>
+    </>
+  );
+}
+
+const rate = (n: number) => '₹' + n.toFixed(2);
+
+export function SheetPage({ c }: { c: Ctx }) {
+  const { snap, m } = c;
+  const today = D(snap.today);
+  const [q, setQ] = useState('');
+  const [type, setType] = useState<'all' | Kind>('all');
+  const [st, setSt] = useState<'open' | 'late' | 'done'>('open');
+  const [vendor, setVendor] = useState('all');
+  const sh = snap.sheet;
+  const on = /^connected|^synced/i.test(snap.syncText);
+  const rows = snap.items.map((i) => ({ i, late: i.delivered || i.hold ? 0 : Math.max(0, daysBetween(today, D(i.due))), since: Math.max(0, daysBetween(today, D(i.pd))) }));
+  const needle = q.trim().toLowerCase();
+  const shown = rows.filter(({ i, late }) => {
+    if (type !== 'all' && i.kind !== type) return false;
+    if (vendor !== 'all' && i.vendor !== vendor) return false;
+    if (st === 'open' && i.delivered) return false;
+    if (st === 'late' && !(late > 0)) return false;
+    if (st === 'done' && !i.delivered) return false;
+    return !needle || `${i.po} ${i.code} ${i.desc}`.toLowerCase().includes(needle);
+  }).sort((a, b) => (b.late - a.late) || (a.i.due < b.i.due ? -1 : 1));
+  const chip = <T extends string>(cur: T, set: (v: T) => void, v: T, t: string) => <button key={v} className="chip" aria-pressed={cur === v} onClick={() => set(v)}>{t}</button>;
+  return (
+    <>
+      <h1>Progress sheet</h1>
+      <p className="sub">Your own progress sheet, kept in step with the app.</p>
+      <section className="card sheetstat">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <p><span className={`dot ${on ? '' : 'off'}`} aria-hidden="true" /> <b>{on ? `Google Sheet ${snap.syncText}` : 'Google Sheet not connected yet'}</b></p>
+            <p className="mut">{on ? 'Expected delivery and Remarks change both ways about every 10 minutes. Your other columns stay as you keep them in the sheet.' : 'Once the sync script is set up in your Google Sheet, its status shows here.'}</p>
+          </div>
+          {sh?.url
+            ? <a className="btn pri" href={sh.url} target="_blank" rel="noreferrer"><ExternalLink size={18} aria-hidden="true" />Open Google Sheet</a>
+            : <button className="btn" disabled title="The link appears after the first sync"><ExternalLink size={18} aria-hidden="true" />Open Google Sheet</button>}
+        </div>
+        <div className="pocards" style={{ marginTop: 12 }}>
+          <div><h3>Recent syncs</h3>{sh?.history.length ? <ul className="plain">{sh.history.map((h, n) => <li key={n}><CheckCircle2 size={16} aria-hidden="true" /> {h.at} <span className="mut">· {h.rows} rows</span></li>)}</ul> : <p className="mut">No sync has run yet.</p>}</div>
+          <div><h3>Needs a look</h3>{sh?.conflicts.length ? <ul className="plain">{sh.conflicts.map((h, n) => <li key={n}>{h.at}: {h.text}</li>)}</ul> : <p className="mut">Nothing. The sheet and the app agree.</p>}</div>
+        </div>
+      </section>
+
+      <label htmlFor="sq" className="sr">Search the sheet</label>
+      <div className="sbox"><Search size={18} aria-hidden="true" /><input id="sq" type="search" placeholder="Search PO number, item code or product" value={q} autoComplete="off" onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="filters" role="group" aria-label="Type">{chip(type, setType, 'all', 'All')}{chip(type, setType, 'box', 'Cartons')}{chip(type, setType, 'label', 'Labels')}</div>
+      <div className="filters" role="group" aria-label="Status">{chip(st, setSt, 'open', 'All open')}{chip(st, setSt, 'late', 'Late')}{chip(st, setSt, 'done', 'Delivered')}
+        <Select id="sv" label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
+          options={[{ value: 'all', label: 'All vendors' }, ...snap.vendors.map((v) => ({ value: v.key, label: v.name }))]} /></div>
+      <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}. Columns follow your sheet. CDR, approval, invoice and MRN columns live only in the Google Sheet.</p>
+      {!shown.length ? <div className="card empty">No items match.</div> : (
+        <div className="sheetwrap" tabIndex={0} role="region" aria-label="Progress sheet">
+          <table className="sheet">
+            <thead><tr>
+              <th>PO Number</th><th>PO Date</th><th>New / Repeat</th><th>PIC</th><th>Description</th><th className="num">PO QTY</th><th>PO sent date</th><th className="num">Delay (days)</th>
+              <th className="num">PO RATE</th><th className="num">VENDOR RATE</th><th>Expected delivery</th><th>Delivery date</th><th>Vendor</th><th>Remarks</th>
+            </tr></thead>
+            <tbody>{shown.map(({ i, late, since }) => {
+              const first = stepsOf(i.kind)[0];
+              const sent = first ? i.steps?.[first] : undefined;
+              return (
+                <tr key={i.id} className={late > 0 ? 'rlate' : ''}>
+                  <td>{i.po}</td><td>{fmt(i.pd)}</td><td>{i.rep ? 'Repeat' : 'New'}</td><td><b>{i.code}</b></td><td className="desc">{i.desc}</td>
+                  <td className="num">{i.qty.toLocaleString('en-IN')}</td><td>{sent ? fmt(sent) : ''}</td><td className="num">{i.delivered ? '' : since}</td>
+                  <td className="num">{rate(i.poRate)}</td><td className="num">{i.vendorRate == null ? '' : rate(i.vendorRate)}</td>
+                  <td>{fmt(i.due)}{i.est ? ' (est.)' : ''}</td><td>{i.deliveredOn ? fmt(i.deliveredOn) : ''}</td><td>{m.vname(i.vendor) || ''}</td><td>{i.rem}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ThemeSwitch() {
+  const { pref, set } = useTheme();
+  const opts: ['system' | 'light' | 'dark', string, ReactNode][] = [['system', 'System', <Monitor size={18} aria-hidden="true" />], ['light', 'Light', <Sun size={18} aria-hidden="true" />], ['dark', 'Dark', <Moon size={18} aria-hidden="true" />]];
+  return <div className="seg" role="group" aria-label="Theme">{opts.map(([k, l, ic]) => <button key={k} aria-pressed={pref === k} onClick={() => set(k)}>{ic}{l}</button>)}</div>;
+}
+
+export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
+  const { snap } = c;
+  const sheetOn = /^connected|^synced/i.test(snap.syncText);
+  const vs = snap.allVendors ?? snap.vendors;
+  const fixed = <span className="tag">Set for your business</span>;
+  return (
+    <>
+      <h1>Settings</h1><p className="sub">Vendors, reminders, connections and how the app looks.</p>
+
+      <section className="card"><h2>Appearance</h2><p className="mut">System follows your phone or computer. Saved on this device.</p><ThemeSwitch /></section>
+
+      <section className="card" style={{ marginTop: 14 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}><h2>Vendors</h2><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>
+        <ul className="vlist">{vs.map((v) => (
+          <li key={v.key} className={v.active === false ? 'off' : ''}>
+            <div className="grow"><b>{v.name}</b> <span className="tag">{v.kind === 'box' ? 'Cartons' : 'Labels'}</span>{v.active === false && <span className="tag warn">Switched off</span>}
+              <div className="mut">{v.email || 'No email yet'}{v.kind === 'label' && v.slabs?.length ? ` · ${v.slabs.length} price slab${v.slabs.length === 1 ? '' : 's'}` : ''}</div></div>
+            <button className="btn sm" onClick={() => c.dlg({ t: 'vendorEdit', key: v.key })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {v.name}</span></button>
+          </li>))}</ul>
+        <p className="mut sm">Switching a vendor off keeps its history and stops it from getting new quote requests.</p>
+      </section>
+
+      <div className="pocards" style={{ marginTop: 14 }}>
+        <section className="card"><h2>Reminders {fixed}</h2>
+          <p>Sent by <b>Gmail</b>, from your own account, after you press Send.</p>
+          <p className="mut">A reminder is offered when an item is {cfg.reminders.delayGraceDays === 0 ? 'past its due date' : `more than ${cfg.reminders.delayGraceDays} days past its due date`}.</p>
+          <p className="mut">Chase subject: {(cfg.emailTemplates?.chase?.subject ?? '').replace('{{count}}', 'N')}</p></section>
+        <section className="card"><h2>Customer and emails {fixed}</h2>
+          <p><b>{snap.customerName}</b> is the only customer. PO PDFs are read by the Biodeal parser.</p>
+          <p className="mut">Quote request: {(cfg.emailTemplates?.quoteRequest?.columns ?? []).join(', ')}</p>
+          <p className="mut">Purchase order: {(cfg.emailTemplates?.purchaseOrder?.columns ?? []).join(', ')}</p></section>
+        <section className="card"><h2>Production steps {fixed}</h2>
+          <p className="mut">Cartons</p><div className="tags">{stepsOf('box').map((s) => <span className="tag" key={s}>{s}</span>)}</div>
+          <p className="mut" style={{ marginTop: 10 }}>Labels</p><div className="tags">{stepsOf('label').map((s) => <span className="tag" key={s}>{s}</span>)}</div></section>
+        <section className="card"><h2>Connections</h2>
+          <p><Mail size={16} aria-hidden="true" /> <b>Gmail</b> <span className="mut">· connected through your Apps Script bridge, which reads replies and sends approved emails every few minutes.</span></p>
+          <p><FileSpreadsheet size={16} aria-hidden="true" /> <b>Google Sheet</b> <span className="mut">· {sheetOn ? snap.syncText : 'not connected yet'}</span> <button className="link" onClick={() => c.go('sheet')}>Open Progress sheet</button></p></section>
+      </div>
+
+      <section className="card" style={{ marginTop: 14 }}><h2>Account</h2>
+        <p>Signed in as <b>{snap.account || 'demo user'}</b></p>
+        {onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</section>
+      <p className="mut sm foot">PressLoop · POs, vendor quotes and delivery tracking for Arjun Print and Pack.</p>
+    </>
+  );
+}

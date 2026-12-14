@@ -321,44 +321,4 @@ export function Vendors({ c }: { c: Ctx }) {
   );
 }
 
-export function Insights({ c }: { c: Ctx }) {
-  const { snap, m } = c;
-  const P = m.pos.filter((p) => p.st !== 'done');
-  const jobs = P.flatMap((p) => p.jobs.filter((j) => j.who !== 'done'));
-  const by: [string, number][] = (['you', 'biodeal', 'vendor', 'hold'] as const).map((w) => [{ you: 'You', biodeal: 'Biodeal', vendor: 'Vendors', hold: 'On hold' }[w], jobs.filter((j) => j.who === w).length]);
-  const lt = P.filter((p) => p.st === 'late');
-  const bk: [string, number][] = ([['1 to 3 days', 1, 3], ['4 to 7 days', 4, 7], ['8 to 14 days', 8, 14], ['15 days or more', 15, 999]] as const).map((b) => [b[0], lt.filter((p) => p.late >= b[1] && p.late <= b[2]).length]);
-  const vs: [string, number][] = snap.vendors.map((v) => {
-    const l = snap.items.filter((i) => i.vendor === v.key && !i.delivered && !i.hold && m.days(i.due) > 0);
-    return [v.name, l.length ? Math.round(l.reduce((a, i) => a + m.days(i.due), 0) / l.length) : 0];
-  });
-  const rs: [string, number][] = REASONS.map((r) => [r, snap.slips.filter((s) => s.reason === r).length] as [string, number]).filter((r) => r[1]);
-  return (
-    <>
-      <h1>Insights</h1><p className="sub">Where the delays come from.</p>
-      <div className="pocards">
-        <section className="card"><h2>Open jobs: who is holding them</h2>{bar(by)}</section>
-        <section className="card"><h2>Late POs by age</h2>{bar(bk, 'var(--bad)')}</section>
-        <section className="card"><h2>Average days late by vendor</h2>{bar(vs, 'var(--warn)')}</section>
-        <section className="card"><h2>Why dates were moved</h2>{rs.length ? bar(rs, 'var(--info)') : <p className="mut">No date changes yet.</p>}<p className="mut" style={{ fontSize: 13 }}>Based on {snap.slips.length} changes.</p></section>
-      </div>
-      <p className="note" style={{ marginTop: 14 }}>On-time delivery % needs finished POs. This fills in as you record deliveries here.</p>
-    </>
-  );
-}
-
-export function Settings({ c }: { c: Ctx }) {
-  const sheetOn = /^connected|^synced/i.test(c.snap.syncText);
-  return (
-    <>
-      <h1>Settings</h1><p className="sub">Connections and sync.</p>
-      <div className="pocards">
-        {sheetOn && <section className="card"><h2>Google Sheet</h2><p className="mut">Last {c.snap.syncText}. The sheet updates every 10 minutes.</p></section>}
-        <section className="card"><h2>Gmail</h2><p className="mut">Emails you approve here are sent from your own Gmail by the bridge script. Reminders and quote requests are not sent until you press Send.</p></section>
-      </div>
-      {sheetOn && <section style={{ marginTop: 20 }}><h2>Needs a look</h2><p className="mut">Changes made in the sheet that differ from the app.</p><div className="card empty">Nothing to review.</div></section>}
-      <section style={{ marginTop: 20 }} className="card"><h2>Reasons for moving a date</h2><p className="mut">{REASONS.join(' · ')}</p></section>
-    </>
-  );
-}
 void add;

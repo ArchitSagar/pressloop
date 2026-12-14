@@ -3,18 +3,20 @@ import type { Session } from '@supabase/supabase-js';
 import { createDemoStore } from './demoStore';
 import { createLiveStore, liveConfigured, supabase } from './liveStore';
 import { makeModel } from './model';
-import type { Ctx, DlgState, Flt, View } from './ctx';
+import type { Ctx, DlgState, Flt, TkFlt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
-import { LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Settings as SettingsIcon, ShieldCheck, Truck, TriangleAlert, Workflow } from 'lucide-react';
-import { Inbox, Insights, POs, PoPage, Settings, Today, Vendors } from './views';
+import { LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
+import { Inbox, POs, PoPage, Today, Vendors } from './views';
+import { Insights, SheetPage, Settings } from './pages';
+import { useTheme } from './theme';
 
 const NAV: [View, string, ReactNode][] = [
-  ['today', 'Today', <CalendarCheck size={20} />], ['pos', 'POs', <FileText size={20} />], ['tracker', 'Tracker', <ListChecks size={20} />],
+  ['today', 'Today', <CalendarCheck size={20} />], ['pos', 'POs', <FileText size={20} />], ['tracker', 'Tracker', <ListChecks size={20} />], ['sheet', 'Sheet', <Table2 size={20} />],
   ['inbox', 'Inbox', <InboxIcon size={20} />], ['vendors', 'Vendors', <Truck size={20} />], ['insights', 'Insights', <BarChart3 size={20} />],
 ];
-const VIEWS = ['today', 'pos', 'tracker', 'inbox', 'vendors', 'insights', 'settings'];
+const VIEWS = ['today', 'pos', 'tracker', 'sheet', 'inbox', 'vendors', 'insights', 'settings'];
 
 function Login() {
   const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [ok, setOk] = useState(false), [busy, setBusy] = useState(false), [show, setShow] = useState(false);
@@ -72,6 +74,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [poId, setPoId] = useState<string | null>(null);
   const [flt, setFlt] = useState<Flt>({ q: '', type: 'all', st: 'open' });
   const [dlg, setDlg] = useState<DlgState | null>(null);
+  const [tf, setTf] = useState<TkFlt>({ q: '', type: 'all', st: 'open', vendor: 'all', stuck: '' });
+  const theme = useTheme();
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(0);
   const timer = useRef<number>();
@@ -89,14 +93,14 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</div></div>;
   if (!snap || !m) return <div className="login"><p className="mut">Loading…</p></div>;
 
-  const c: Ctx = { snap, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId };
+  const c: Ctx = { snap, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId, tf, setTf };
   const newPos = snap.inbox.filter((x) => x.kind === 'po').length;
   const current = view === 'po' ? 'pos' : view;
   const nav = (
     <>
       {NAV.map(([k, l, ic]) => (
         <a key={k} href={`#${k}`} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>
-          <span aria-hidden="true">{ic}</span>{l}{k === 'inbox' && newPos > 0 && <span className="badge">{newPos}<span className="sr"> new</span></span>}
+          <span aria-hidden="true">{ic}</span>{k === 'sheet' ? <><span className="only-desk-i">Progress sheet</span><span className="only-mob-i">Sheet</span></> : l}{k === 'inbox' && newPos > 0 && <span className="badge">{newPos}<span className="sr"> new</span></span>}
         </a>))}
       <a className="only-desk" href="#settings" aria-current={view === 'settings' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go('settings'); }}><span aria-hidden="true"><SettingsIcon size={20} /></span>Settings</a>
     </>
@@ -109,10 +113,11 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           <div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div>
           <nav className="nav" aria-label="Main">{nav}</nav>
           {/^connected|^synced/i.test(snap.syncText) && <a className="syncchip" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><span className="dot" />Google Sheet {snap.syncText}</a>}
+          <button className="btn sm only-desk themebtn" onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}{theme.resolved === 'dark' ? 'Light mode' : 'Dark mode'}</button>
           {onSignOut && <button className="btn sm only-desk signout" onClick={onSignOut}><LogOut size={16} aria-hidden="true" />Sign out</button>}
         </aside>
         <div>
-          <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></header>
+          <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><span className="row" style={{ gap: 4 }}><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
             {view === 'today' && <Today c={c} />}
@@ -122,7 +127,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
             {view === 'inbox' && <Inbox c={c} />}
             {view === 'vendors' && <Vendors c={c} />}
             {view === 'insights' && <Insights c={c} />}
-            {view === 'settings' && <Settings c={c} />}
+            {view === 'sheet' && <SheetPage c={c} />}
+            {view === 'settings' && <Settings c={c} onSignOut={onSignOut} />}
           </main>
         </div>
       </div>

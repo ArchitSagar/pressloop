@@ -4,7 +4,7 @@ import cfgRaw from '../../../config/tenants/demo.json';
 import { validateConfig } from '@pressloop/core';
 import type { Ctx, DlgState } from './ctx';
 import { fmt, inr, add } from './model';
-import { X as XIcon, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
+import { X as XIcon, X, Plus, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
 import { Choice, DatePick, Select } from './controls';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
 import { REASONS, type Draft, type Kind, type UItem } from './store';
@@ -250,6 +250,39 @@ function VendorD({ c }: { c: Ctx }) {
   );
 }
 
+function VendorEditD({ c, vkey }: { c: Ctx; vkey: string }) {
+  const v = (c.snap.allVendors ?? c.snap.vendors).find((x) => x.key === vkey)!;
+  const [name, setName] = useState(v.name), [email, setEmail] = useState(v.email), [active, setActive] = useState(v.active !== false);
+  const [slabs, setSlabs] = useState<{ upToQty: string; rate: string }[]>((v.slabs ?? []).map((s) => ({ upToQty: String(s.upToQty), rate: String(s.rate) })));
+  const [err, setErr] = useState('');
+  const save = () => {
+    if (!name.trim()) { setErr('Enter the vendor name.'); return; }
+    const parsed = slabs.filter((s) => s.upToQty || s.rate).map((s) => ({ upToQty: Number(s.upToQty), rate: Number(s.rate) }));
+    if (parsed.some((s) => !(s.upToQty > 0) || !(s.rate > 0))) { setErr('Each slab needs a quantity and a rate above zero.'); return; }
+    if (parsed.some((s, n) => n > 0 && s.upToQty <= parsed[n - 1]!.upToQty)) { setErr('Slab quantities must go up from one row to the next.'); return; }
+    c.dlg(null);
+    void c.run(() => c.store.updateVendor!(vkey, { name: name.trim(), email: email.trim(), active, slabs: v.kind === 'label' ? parsed : undefined }), `${name.trim()} saved.`);
+  };
+  return (
+    <Dlg title={`Edit ${v.name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={save}><Save size={18} aria-hidden="true" />Save vendor</button></>}>
+      <label htmlFor="ven">Name</label><input id="ven" type="text" value={name} onChange={(e) => setName(e.target.value)} />
+      <label htmlFor="vee">Email</label><input id="vee" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <label>Status</label><Choice label="Status" value={active ? 'on' : 'off'} options={[{ value: 'on', label: 'Active' }, { value: 'off', label: 'Switched off' }]} onChange={(x) => setActive(x === 'on')} />
+      <p className="mut sm">Makes {v.kind === 'box' ? 'cartons' : 'labels'}. Switching a vendor off keeps its history and stops new requests.</p>
+      {v.kind === 'label' && <fieldset className="slabs"><legend>Price slabs (rate per piece)</legend>
+        {slabs.map((s, n) => (
+          <div className="slab" key={n}>
+            <label className="sr" htmlFor={`sq${n}`}>Up to quantity</label><input id={`sq${n}`} type="number" min="1" inputMode="numeric" placeholder="Up to qty" value={s.upToQty} onChange={(e) => setSlabs(slabs.map((x, k) => (k === n ? { ...x, upToQty: e.target.value } : x)))} />
+            <label className="sr" htmlFor={`sr${n}`}>Rate per piece</label><input id={`sr${n}`} type="number" min="0" step="0.01" inputMode="decimal" placeholder="₹ per piece" value={s.rate} onChange={(e) => setSlabs(slabs.map((x, k) => (k === n ? { ...x, rate: e.target.value } : x)))} />
+            <button type="button" className="ib" aria-label={`Remove slab ${n + 1}`} onClick={() => setSlabs(slabs.filter((_, k) => k !== n))}><X size={18} aria-hidden="true" /></button>
+          </div>))}
+        <button type="button" className="btn sm" onClick={() => setSlabs([...slabs, { upToQty: '', rate: '' }])}><Plus size={16} aria-hidden="true" />Add a slab</button>
+      </fieldset>}
+      {err && <p className="flag" role="alert">{err}</p>}
+    </Dlg>
+  );
+}
+
 export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
   if (!d) return null;
   switch (d.t) {
@@ -261,6 +294,7 @@ export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
     case 'send': return <Send c={c} d={d} />;
     case 'deliver': return <Deliver c={c} d={d} />;
     case 'vendor': return <VendorD c={c} />;
+    case 'vendorEdit': return <VendorEditD c={c} vkey={d.key} />;
   }
 }
 void Pill;

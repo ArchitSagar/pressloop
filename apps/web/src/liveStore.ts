@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { add, fmt } from './model';
-import { todayIso, type Draft, type Kind, type Snapshot, type Store, type UItem } from './store';
+import { todayIso, type Slab, type Draft, type Kind, type Snapshot, type Store, type UItem } from './store';
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 export const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -22,12 +22,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
 
 
   const vendorRows = async () => {
-    const { data, error } = await db.from('vendors').select('id,key,name,type,email').is('archived_at', null).eq('active', true);
+    const { data, error } = await db.from('vendors').select('id,key,name,type,email,active,slabs').is('archived_at', null);
     fail(error);
     return (data ?? []) as Row[];
   };
+  const activeOnly = (rows: Row[]) => rows.filter((v) => v.active);
   const vId = async (key: string) => {
-    const v = (await vendorRows()).find((x) => x.key === key);
+    const v = activeOnly(await vendorRows()).find((x) => x.key === key);
     if (!v) throw new Error(`Unknown vendor ${key}`);
     return v.id as string;
   };
@@ -61,7 +62,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     async load(): Promise<Snapshot> {
       const qPo = db
         .from('po_items')
-        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(po_number,po_date),quotes(vendor_id,rate,superseded_at)')
+        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(po_number,po_date),quotes(vendor_id,rate,superseded_at)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(2000);
@@ -70,9 +71,12 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const qDc = db.from('delivery_changes').select('po_item_id,old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
       const qIb = db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
       const qUs = db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
-      const qSync = db.from('audit_log').select('at').eq('action', 'sheet.synced').order('id', { ascending: false }).limit(1);
-      const [vs, rPo, rSt, rAu, rDc, rIb, rUs, rSync] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync]);
-      const byId = new Map(vs.map((v) => [v.id as string, v.key as string]));
+      const qSync = db.from('audit_log').select('at,action,detail').in('action', ['sheet.synced', 'sheet.conflict']).order('id', { ascending: false }).limit(30);
+      const qQr = db.from('quote_requests').select('vendor_id,po_id,sent_at').not('sent_at', 'is', null).limit(2000);
+      const qQ = db.from('quotes').select('vendor_id,received_at,po_items(po_id)').limit(5000);
+      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser()]);
+      const vs = activeOnly(vsAll);
+      const byId = new Map(vsAll.map((v) => [v.id as string, v.key as string]));
       const { data, error } = rPo;
       fail(error);
       const items: UItem[] = (data ?? []).map((r: Row) => {
@@ -84,7 +88,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           usual: r.items.usual_vendor_id ? (byId.get(r.items.usual_vendor_id) ?? null) : null,
           vendorRate: r.vendor_rate == null ? null : Number(r.vendor_rate), stage: r.stage === 'cancelled' ? 'dispatched' : r.stage,
           due: r.expected_delivery ?? add(pd, 10), est: !r.expected_delivery, hold: /HOLD/i.test(r.remarks ?? ''),
-          delivered: r.stage === 'dispatched' || r.stage === 'cancelled', rem: r.remarks ?? '',
+          delivered: r.stage === 'dispatched' || r.stage === 'cancelled', deliveredOn: r.dispatched_on ?? undefined, rem: r.remarks ?? '',
           quotes: (r.quotes ?? []).filter((q: Row) => !q.superseded_at).map((q: Row) => ({ vendor: byId.get(q.vendor_id) ?? '?', rate: Number(q.rate) })),
         } as UItem;
       });
@@ -107,6 +111,16 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const { data: dc } = rDc;
       const slips = (dc ?? []).map((d: Row) => ({ po: d.po_items?.purchase_orders?.po_number ?? '', code: d.po_items?.items?.code ?? '', from: d.old_date ?? d.new_date, to: d.new_date, reason: d.reason ?? 'No reason given', at: String(d.changed_at).slice(0, 10) }));
 
+      const fmtAt = (t: string) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+      const syncs = (rSync.data ?? []).filter((s: Row) => s.action === 'sheet.synced');
+      // Quote response time: from the request being sent to the vendor's first rate for that PO.
+      const sentAt = new Map<string, number>();
+      for (const q of rQr.data ?? []) sentAt.set(q.vendor_id + '|' + q.po_id, Date.parse(q.sent_at));
+      const firstRate = new Map<string, number>();
+      for (const q of rQ.data ?? []) { const po = (q.po_items as unknown as { po_id?: string } | null)?.po_id; if (!po) continue; const k = q.vendor_id + '|' + po; const t = Date.parse(q.received_at); if (t < (firstRate.get(k) ?? Infinity)) firstRate.set(k, t); }
+      const resp = new Map<string, number[]>();
+      for (const [k, t] of firstRate) { const s = sentAt.get(k); if (s == null || t < s) continue; const v = byId.get(k.split('|')[0]!); if (v) resp.set(v, [...(resp.get(v) ?? []), (t - s) / 36e5]); }
+      const quoteResp = [...resp].map(([vendor, h]) => ({ vendor, n: h.length, hours: h.reduce((a, b) => a + b, 0) / h.length }));
       const { data: ib } = rIb;
       const { data: us } = rUs;
       const usualByCode = Object.fromEntries((us ?? []).map((r: Row) => [r.code, byId.get(r.usual_vendor_id) ?? '']).filter((x) => x[1]));
@@ -115,7 +129,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         vendors: vs.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '' })),
         items, waiting, slips,
         inbox: (ib ?? []).map((m: Row) => ({ id: m.id, kind: m.kind, from: m.from_email ?? '', subject: m.subject ?? '', body: m.body ?? '', path: (m.attachment_paths ?? [])[0] ?? null, receivedAt: m.received_at })),
-        syncText: rSync.data?.[0]?.at ? 'synced ' + new Date(rSync.data[0].at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not connected yet',
+        syncText: syncs[0]?.at ? 'synced ' + fmtAt(syncs[0].at) : 'not connected yet',
+        allVendors: vsAll.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '', active: !!v.active, slabs: (v.slabs ?? undefined) as Slab[] | undefined })),
+        sheet: { url: String(syncs.find((s) => s.detail?.url)?.detail?.url ?? ''), last: syncs[0]?.at ? fmtAt(syncs[0].at) : null,
+          history: syncs.slice(0, 5).map((s) => ({ at: fmtAt(s.at), rows: Number(s.detail?.rows ?? 0) })),
+          conflicts: (rSync.data ?? []).filter((s: Row) => s.action === 'sheet.conflict').map((s: Row) => ({ at: fmtAt(s.at), text: String(s.detail?.text ?? 'A change in the sheet needs a look') })) },
+        quoteResp,
+        account: rUser.data.user?.email ?? '',
         customerName: 'Biodeal',
         usualByCode,
       };
@@ -235,6 +255,11 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       const { error } = await db.from('vendors').insert({ tenant_id: tenantId, key, name, email, type: kind === 'box' ? 'carton' : 'label' });
       fail(error);
+    },
+    async updateVendor(key, patch) {
+      const { error } = await db.from('vendors').update({ name: patch.name, email: patch.email || null, active: patch.active, slabs: patch.slabs ?? null }).eq('key', key);
+      fail(error);
+      await audit('vendor.updated', 'vendors', null, { key, active: patch.active });
     },
     async markInboxDone(id) {
       const { error } = await db.from('email_inbox').update({ processed_at: new Date().toISOString() }).eq('id', id);

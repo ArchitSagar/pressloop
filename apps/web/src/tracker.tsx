@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Check, ListChecks, Lock, Search, Table2, Truck } from 'lucide-react';
+import { Check, Lock, Search, Truck, X } from 'lucide-react';
 import { validateConfig } from '@pressloop/core';
 import { Select } from './controls';
 import cfgRaw from '../../../config/tenants/demo.json';
@@ -10,20 +10,28 @@ import type { Kind, UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
 const stepsOf = (k: Kind) => cfg.itemTypes[k === 'box' ? 'carton' : 'label'].steps;
-const rate = (n: number) => '₹' + n.toFixed(2);
-const ALL_STEPS = stepsOf('box');
-
-type Mode = 'prod' | 'sheet';
 
 interface Row { i: UItem; late: number; stuck: string; since: string; days: number; firstOpen: string | null }
 
+export function stuckOf(i: UItem): string {
+  const firstOpen = stepsOf(i.kind).find((s) => !(i.steps ?? {})[s]) ?? null;
+  if (i.delivered) return 'Delivered';
+  if (i.hold) return 'On hold';
+  if (i.stage === 'new') return 'Needs a quote request';
+  if (i.stage === 'quote_pending') return 'Waiting for vendor rates';
+  if (i.artworkMissing) return 'Waiting for Biodeal artwork';
+  if (i.stage === 'awarded') return 'PO not sent to vendor yet';
+  return firstOpen ? `At ${firstOpen}` : 'All steps done';
+}
+export { stepsOf };
 export function Tracker({ c }: { c: Ctx }) {
-  const { snap, m } = c;
-  const [mode, setMode] = useState<Mode>('prod');
-  const [q, setQ] = useState('');
-  const [type, setType] = useState<'all' | Kind>('all');
-  const [st, setSt] = useState<'open' | 'late' | 'done'>('open');
-  const [vendor, setVendor] = useState('all');
+  const { snap } = c;
+  const { tf, setTf } = c;
+  const { q, type, st, vendor, stuck: stuckF } = tf;
+  const setQ = (v: string) => setTf({ ...tf, q: v });
+  const setType = (v: 'all' | Kind) => setTf({ ...tf, type: v });
+  const setSt = (v: 'open' | 'late' | 'done') => setTf({ ...tf, st: v });
+  const setVendor = (v: string) => setTf({ ...tf, vendor: v });
   const today = D(snap.today);
 
   const rows: Row[] = useMemo(() => snap.items.map((i) => {
@@ -33,14 +41,7 @@ export function Tracker({ c }: { c: Ctx }) {
     const dates = Object.values(steps).sort();
     const since = dates.length ? dates[dates.length - 1]! : i.pd;
     const late = i.delivered || i.hold ? 0 : Math.max(0, daysBetween(today, D(i.due)));
-    let stuck: string;
-    if (i.delivered) stuck = 'Delivered';
-    else if (i.hold) stuck = 'On hold';
-    else if (i.stage === 'new') stuck = 'Needs a quote request';
-    else if (i.stage === 'quote_pending') stuck = 'Waiting for vendor rates';
-    else if (i.artworkMissing) stuck = 'Waiting for Biodeal artwork';
-    else if (i.stage === 'awarded') stuck = 'PO not sent to vendor yet';
-    else stuck = firstOpen ? `At ${firstOpen}` : 'All steps done';
+    const stuck = stuckOf(i);
     return { i, late, stuck, since, days: Math.max(0, daysBetween(today, D(since))), firstOpen };
   }), [snap.items, today]);
 
@@ -52,6 +53,7 @@ export function Tracker({ c }: { c: Ctx }) {
     if (st === 'open' && i.delivered) return false;
     if (st === 'late' && !(r.late > 0)) return false;
     if (st === 'done' && !i.delivered) return false;
+    if (stuckF && r.stuck !== stuckF) return false;
     if (needle && !`${i.po} ${i.code} ${i.desc}`.toLowerCase().includes(needle)) return false;
     return true;
   }).sort((a, b) => (b.late - a.late) || (a.i.due < b.i.due ? -1 : a.i.due > b.i.due ? 1 : 0) || a.i.code.localeCompare(b.i.code));
@@ -73,39 +75,15 @@ export function Tracker({ c }: { c: Ctx }) {
       <p className="sub">Where every item is stuck. Late items first.</p>
       <label htmlFor="tq" className="sr">Search tracker</label>
       <div className="sbox"><Search size={18} aria-hidden="true" /><input id="tq" type="search" placeholder="Search PO number, item code or product" value={q} autoComplete="off" onChange={(e) => setQ(e.target.value)} /></div>
-      <div className="filters" role="group" aria-label="View">{chip(mode, setMode, 'prod', 'Production steps', <ListChecks size={16} aria-hidden="true" />)}{chip(mode, setMode, 'sheet', 'Sheet columns', <Table2 size={16} aria-hidden="true" />)}</div>
       <div className="filters" role="group" aria-label="Type">{chip(type, setType, 'all', 'All')}{chip(type, setType, 'box', 'Cartons')}{chip(type, setType, 'label', 'Labels')}</div>
       <div className="filters" role="group" aria-label="Status">{chip(st, setSt, 'open', 'All open')}{chip(st, setSt, 'late', 'Late')}{chip(st, setSt, 'done', 'Delivered')}
         <Select id="tv" label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
           options={[{ value: 'all', label: 'All vendors' }, ...snap.vendors.map((v) => ({ value: v.key, label: v.name }))]} />
       </div>
+      {stuckF && <div className="filters"><button className="chip" aria-pressed="true" onClick={() => setTf({ ...tf, stuck: '' })}>{stuckF}<X size={16} aria-hidden="true" /><span className="sr"> Clear this filter</span></button></div>}
       <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}{shown.some((r) => r.late > 0) ? ` · ${shown.filter((r) => r.late > 0).length} late` : ''}</p>
       {!shown.length && <div className="card empty">No items match. Clear the search or pick another filter.</div>}
-      {mode === 'prod' && <div className="tk">{shown.map((r) => <TrackCard key={r.i.id} r={r} c={c} pend={pend} onToggle={toggle} />)}</div>}
-      {mode === 'sheet' && shown.length > 0 && (
-        <div className="sheetwrap" tabIndex={0} role="region" aria-label="Sheet of all items">
-          <table className="sheet">
-            <thead><tr>
-              <th>PO</th><th>PO date</th><th>New / Repeat</th><th>Item</th><th>Description</th><th className="num">Qty</th><th>Artwork</th><th>Vendor</th>
-              <th className="num">PO rate</th><th className="num">Vendor rate</th>
-              {ALL_STEPS.map((s) => <th key={s}>{s}</th>)}
-              <th>Due</th><th className="num">Late (days)</th><th>Remarks</th>
-            </tr></thead>
-            <tbody>{shown.map((r) => {
-              const { i } = r; const steps = i.steps ?? {}; const mine = stepsOf(i.kind);
-              return (
-                <tr key={i.id} className={r.late > 0 ? 'rlate' : ''}>
-                  <td>{i.po}</td><td>{fmt(i.pd)}</td><td>{i.rep ? 'Repeat' : 'New'}</td><td><b>{i.code}</b></td><td className="desc">{i.desc}</td>
-                  <td className="num">{i.qty.toLocaleString('en-IN')}</td><td>{i.kind === 'label' ? '-' : i.artworkMissing ? 'Missing' : 'OK'}</td><td>{m.vname(i.vendor) || '-'}</td>
-                  <td className="num">{rate(i.poRate)}</td><td className="num">{i.vendorRate == null ? '-' : rate(i.vendorRate)}</td>
-                  {ALL_STEPS.map((s) => <td key={s}>{mine.includes(s) ? (steps[s] ? fmt(steps[s]) : '') : <span className="mut">n/a</span>}</td>)}
-                  <td>{fmt(i.due)}{i.est ? ' (est.)' : ''}</td><td className="num">{r.late > 0 ? r.late : ''}</td><td>{i.rem}</td>
-                </tr>
-              );
-            })}</tbody>
-          </table>
-        </div>
-      )}
+      {<div className="tk">{shown.map((r) => <TrackCard key={r.i.id} r={r} c={c} pend={pend} onToggle={toggle} />)}</div>}
     </>
   );
 }

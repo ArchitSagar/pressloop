@@ -27,9 +27,14 @@ export interface UItem {
   quotes: { vendor: string; rate: number | null }[];
   /** production step name -> date it was done (iso). Missing means not done. */
   steps?: Record<string, string>;
+  /** date the item was dispatched (iso), when known */
+  deliveredOn?: string;
 }
 
-export interface Vendor { key: string; name: string; kind: Kind; email: string }
+export interface Slab { upToQty: number; rate: number }
+export interface Vendor { key: string; name: string; kind: Kind; email: string; active?: boolean; slabs?: Slab[] }
+export interface SheetInfo { url: string; last: string | null; history: { at: string; rows: number }[]; conflicts: { at: string; text: string }[] }
+export interface QuoteResp { vendor: string; hours: number; n: number }
 export interface Waiting { id: string; who: string; at: string; ids: string[] }
 export interface Slip { po: string; code: string; from: string; to: string; reason: string; at: string }
 export interface InboxMail { id: string; kind: string; from: string; subject: string; body: string; path: string | null; receivedAt: string }
@@ -43,6 +48,11 @@ export interface Snapshot {
   slips: Slip[];
   inbox: InboxMail[];
   syncText: string;
+  /** every vendor including switched-off ones, for Settings */
+  allVendors?: Vendor[];
+  sheet?: SheetInfo;
+  quoteResp?: QuoteResp[];
+  account?: string;
   customerName: string;
   /** item code -> usual vendor key, for every item a vendor has printed before */
   usualByCode: Record<string, string>;
@@ -68,6 +78,7 @@ export interface Store {
   sendReminder(who: string, itemIds: string[], draft: Draft, send: boolean): Promise<void>;
   logReply(w: Waiting, date: string, reason: string): Promise<void>;
   addVendor(name: string, email: string, kind: Kind): Promise<void>;
+  updateVendor?(key: string, patch: { name: string; email: string; active: boolean; slabs?: Slab[] }): Promise<void>;
   markInboxDone(id: string): Promise<void>;
   fetchPdf?(path: string): Promise<Uint8Array>;
   /** demo only: make vendors reply to a quote request */
