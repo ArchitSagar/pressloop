@@ -258,9 +258,18 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
       <div className="row" style={{ justifyContent: 'space-between' }}><b>{vendor?.name ?? mail.from}</b><span className="mut">{mail.subject}</span></div>
       {picker}
       {!vendor && <p className="mut">Choose which vendor this reply is from so the rates are saved against the right one.</p>}
-      <p className="mut">Rates read for {good.length} of {rows.length} items.</p>
-      {rows.filter((x) => x.bad).map((x) => <p className="flag" key={x.i.id}>{x.i.code}: ₹{x.rate} looks too high. Check before using.</p>)}
-      {rows.filter((x) => x.rate == null).map((x) => <p className="flag" key={x.i.id}>{x.i.code}: no rate found in the reply.</p>)}
+      <p className="mut">Rates read for {good.length} of {rows.length} items. All rates are per piece.</p>
+      <div className="tblwrap"><table className="rtbl">
+        <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">PO rate</th><th className="num">Their rate</th><th>Check</th></tr></thead>
+        <tbody>{rows.map((x) => (
+          <tr key={x.i.id} className={x.bad || x.rate == null ? 'bad' : ''}>
+            <td><b>{x.i.code}</b><div className="mut">{x.i.desc}</div></td>
+            <td className="num">{x.i.qty.toLocaleString('en-IN')}</td>
+            <td className="num">₹{x.i.poRate}</td>
+            <td className="num"><b>{x.rate != null ? `₹${x.rate}` : '—'}</b></td>
+            <td>{x.rate == null ? 'No rate found' : x.bad ? 'Looks too high' : 'OK'}</td>
+          </tr>))}</tbody>
+      </table></div>
       <div className="row"><button className="btn pri" disabled={!vendor || !good.length} title={!vendor ? 'Choose the vendor first' : undefined} onClick={() => vendor && void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.')}><SaveI size={18} aria-hidden="true" />Save rates that are OK</button>
         {dismiss}</div>
     </div>

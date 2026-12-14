@@ -268,3 +268,9 @@ input:focus-visible,.field:focus-visible{outline:3px solid #1b6ef3;outline-offse
 .vpick{display:flex;align-items:center;gap:10px;margin:8px 0}
 .vpick .field{width:auto;min-width:220px}
 blockquote.quote{margin:8px 0;padding:8px 12px;border-left:3px solid var(--rule);background:#f6f5f0;border-radius:0 8px 8px 0;white-space:pre-wrap}
+
+.rtbl{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+.rtbl th,.rtbl td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line,#e5e7eb);vertical-align:top}
+.rtbl .num{text-align:right;white-space:nowrap}
+.rtbl tr.bad td{background:#fff7ed}
+.tblwrap{overflow-x:auto}
