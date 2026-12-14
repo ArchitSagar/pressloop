@@ -340,4 +340,11 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 .gsopt small{display:block;color:var(--mut)}
 .gsi{color:var(--brand);display:inline-flex}
 .gsempty{padding:16px}
-@media(max-width:820px){.deskbar{display:none}dialog.gsd{margin-top:12px}}
+@media(max-width:820px){.sbwrap{display:none}dialog.gsd{margin-top:12px}}
+
+.sbwrap{position:relative;max-width:520px;margin-bottom:14px}
+.sbwrap .deskbar{margin:0;cursor:text;color:var(--ink)}
+.deskbar input{border:0;background:transparent;flex:1;min-height:28px;padding:0;outline:none;width:auto;font:inherit;color:var(--ink)}
+.deskbar:focus-within{border-color:var(--brand);outline:3px solid var(--focus);outline-offset:1px}
+.gspanel{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:60;background:var(--card);border:1px solid var(--rule);border-radius:12px;box-shadow:0 12px 32px var(--pop);overflow:hidden}
+.gsbox svg,.deskbar svg{flex:none}

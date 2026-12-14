@@ -11,7 +11,7 @@ import { ArrowLeft, Search as SearchIcon, LogIn, BarChart3, CalendarCheck, Eye, 
 import { Inbox, POs, PoPage, Today, Vendors } from './views';
 import { Insights, SheetPage, Settings } from './pages';
 import { useTheme } from './theme';
-import { GlobalSearch } from './search';
+import { GlobalSearch, SearchBar } from './search';
 
 const NAV: [View, string, ReactNode][] = [
   ['today', 'Today', <CalendarCheck size={20} />], ['pos', 'POs', <FileText size={20} />], ['tracker', 'Tracker', <ListChecks size={20} />], ['sheet', 'Sheet', <Table2 size={20} />],
@@ -83,7 +83,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [tf, setTf] = useState<TkFlt>({ q: '', type: 'all', st: 'open', vendor: 'all', stuck: '' });
   const theme = useTheme();
   const [searching, setSearching] = useState(false);
-  useEffect(() => { const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching(true); } }; addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
+  const barRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (matchMedia('(min-width: 821px)').matches && barRef.current) barRef.current.focus(); else setSearching(true); } }; addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(0);
   const timer = useRef<number>();
@@ -140,7 +141,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><span className="row" style={{ gap: 4 }}><button className="ib" aria-label="Search" onClick={() => setSearching(true)}><SearchIcon size={22} aria-hidden="true" /></button><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
-            <button className="deskbar only-desk" onClick={() => setSearching(true)} aria-label="Search PressLoop"><SearchIcon size={18} aria-hidden="true" />Search POs, items, vendors, emails<kbd>Ctrl K</kbd></button>
+            <SearchBar c={c} inputRef={barRef} />
             {view !== 'today' && <button className="btn sm backbtn" onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back</button>}
             {view === 'today' && <Today c={c} />}
             {view === 'pos' && <POs c={c} />}
