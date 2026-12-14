@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, Info, PauseCircle, X } from 'lucide-react';
 import { fmt, KN, stepNames, type Job, type Model, type PoInfo } from './model';
 import type { UItem } from './store';
 
@@ -14,8 +15,12 @@ export function mailTableHtml(cols: string[], rows: (string | number)[][]): stri
 export const mailHtml = (intro: string, cols: string[], rows: (string | number)[][], outro: string) =>
   `<div style="font:14px Arial,sans-serif"><p>${esc(intro).replace(/\n/g, '<br>')}</p>${mailTableHtml(cols, rows)}<p>${esc(outro).replace(/\n/g, '<br>')}</p></div>`;
 
+const PILL_ICON: Record<string, ReactNode> = {
+  'p-late': <AlertTriangle size={13} aria-hidden="true" />, 'p-soon': <Clock size={13} aria-hidden="true" />, 'p-ok': <CheckCircle2 size={13} aria-hidden="true" />,
+  'p-done': <CheckCircle2 size={13} aria-hidden="true" />, 'p-hold': <PauseCircle size={13} aria-hidden="true" />, 'p-info': <Info size={13} aria-hidden="true" />,
+};
 export function Pill({ cls, children }: { cls: string; children: ReactNode }) {
-  return <span className={`pill ${cls}`}>{children}</span>;
+  return <span className={`pill ${cls}`}>{PILL_ICON[cls]}{children}</span>;
 }
 
 export function PoPill({ p }: { p: PoInfo }) {
@@ -48,7 +53,7 @@ export function Stepper({ j, mode, m }: { j: Job; mode: 'compact' | 'full'; m: M
         return (
           <li key={n} className={c} aria-current={c === 'now' || c === 'stuck' ? 'step' : undefined}>
             <i aria-hidden="true" />
-            <span>{n}<span className="sr"> ({t})</span>{c === 'stuck' && <><br /><span aria-hidden="true">stuck here</span></>}</span>
+            <span className="lab" title={c === 'stuck' ? `${n}: stuck here` : n}>{c === 'stuck' && <AlertTriangle size={12} aria-hidden="true" />}{n}<span className="sr"> ({t})</span></span>
           </li>
         );
       })}
@@ -83,7 +88,7 @@ export function Dlg({ title, children, foot, onClose }: { title: string; childre
   }, []);
   return (
     <dialog ref={ref} aria-labelledby="dlgt" onClose={onClose} onCancel={onClose}>
-      <div className="dh"><h2 id="dlgt">{title}</h2></div>
+      <div className="dh"><h2 id="dlgt">{title}</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
       <div className="db">{children}</div>
       <div className="df">{foot}</div>
     </dialog>

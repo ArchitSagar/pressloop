@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowLeft, ArrowRight, BellRing, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
 import { isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
@@ -7,6 +8,13 @@ import { ItemPill, PoCard, PoPill, Pill, Stepper, whoTxt } from './ui';
 import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
+const BTN_ICON: Record<string, ReactNode> = {
+  'Review PO': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
+  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />,
+  'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />,
+};
+const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
+const TODO_ICON: Record<string, ReactNode> = { '✉': <Mail size={18} />, '✎': <PenLine size={18} />, '⏰': <BellRing size={18} /> };
 const bar = (rows: [string, number][], col?: string) => {
   const mx = Math.max(1, ...rows.map((r) => r[1]));
   return rows.map((r) => (
@@ -57,12 +65,12 @@ export function Today({ c }: { c: Ctx }) {
       </div>
       <section><h2>Do now</h2><div className="stack">
         {todo.length ? todo.slice(0, 9).map((t, k) => (
-          <div className="todo" key={k}><span className={`ic ${t.ic}`} aria-hidden="true">{t.e}</span><div className="grow"><p><b>{t.t}</b></p><small>{t.s}</small></div><button className={`btn ${t.primary ? 'pri' : ''}`} onClick={t.run}>{t.b}</button></div>
+          <div className="todo" key={k}><span className={`ic ${t.ic}`} aria-hidden="true">{TODO_ICON[t.e] ?? <Check size={18} />}</span><div className="grow"><p><b>{t.t}</b></p><small>{t.s}</small></div><button className={`btn ${t.primary ? 'pri' : ''}`} onClick={t.run}>{iconFor(t.b)}{t.b}</button></div>
         )) : <div className="card empty">Nothing needs you right now.</div>}
       </div></section>
       <section><h2>Waiting for replies</h2>
         {snap.waiting.length ? <div className="stack">{snap.waiting.map((w) => (
-          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true">⏳</span><div className="grow"><p><b>{w.who}</b> was chased {w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}>Log reply</button>}</div>
+          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}>Log reply</button>}</div>
         ))}</div> : <div className="card empty">No open chases. Reminders you send appear here until a vendor replies.</div>}
       </section>
       <section><h2>Due in the next 7 days</h2>
@@ -102,7 +110,7 @@ export function POs({ c }: { c: Ctx }) {
 }
 
 function JobButtons({ c, j }: { c: Ctx; j: Job }) {
-  const B = (t: string, run: () => void, pri?: boolean) => <button key={t} className={`btn ${pri ? 'pri' : ''}`} onClick={run}>{t}</button>;
+  const B = (t: string, run: () => void, pri?: boolean) => <button key={t} className={`btn ${pri ? 'pri' : ''}`} onClick={run}>{iconFor(t)}{t}</button>;
   const out: ReactNode[] = [];
   if (j.act === 'quote') out.push(B('Send quote requests', () => c.dlg({ t: 'quote', po: j.po }), true));
   if (j.act === 'simrates') out.push(c.store.simulateReplies
@@ -121,12 +129,12 @@ function JobButtons({ c, j }: { c: Ctx; j: Job }) {
 export function PoPage({ c }: { c: Ctx }) {
   const { m, snap } = c;
   const its = snap.items.filter((i) => i.po === c.poId);
-  if (!its.length) return <><button className="btn link back" onClick={() => c.go('pos')}>← All POs</button><div className="card empty">PO not found.</div></>;
+  if (!its.length) return <><button className="btn link back" onClick={() => c.go('pos')}><ArrowLeft size={16} aria-hidden="true" />All POs</button><div className="card empty">PO not found.</div></>;
   const p = m.poInfo(c.poId!, its);
   const hist = snap.slips.filter((s) => s.po === c.poId);
   return (
     <>
-      <button className="btn link back" onClick={() => c.go('pos')}>← All POs</button>
+      <button className="btn link back" onClick={() => c.go('pos')}><ArrowLeft size={16} aria-hidden="true" />All POs</button>
       <div className="row" style={{ marginBottom: 6 }}><h1>{p.id}</h1><PoPill p={p} /></div>
       <p className="sub">Biodeal · received {fmt(p.pd)} · {its.length} items · due {fmt(p.due)}{p.est ? ' (estimated, the PO had no date)' : ' (from PO)'}</p>
       {p.jobs.map((j) => (
@@ -181,7 +189,7 @@ function PoReview({ c, bytes, label, onDone }: { c: Ctx; bytes: Uint8Array; labe
         <div style={{ overflow: 'auto', maxHeight: '60vh' }} tabIndex={0} role="region" aria-label="Items in this PO"><table className="resp"><thead><tr><th>Item</th><th className="num">Qty</th><th>Goes to</th></tr></thead><tbody>
           {rows.map((r) => <tr key={r.sr}><td><b>{r.code}</b> <span className={`pill ${r.rep ? 'p-rep' : 'p-new'}`}>{r.rep ? 'Repeat' : 'New'}</span><small>{r.desc}</small></td><td className="num" data-l="Qty">{r.qty.toLocaleString('en-IN')}</td><td data-l="Goes to">{goes(r)}</td></tr>)}
         </tbody></table></div></div>
-      <div className="row" style={{ marginTop: 14 }}><button className="btn pri" disabled={exists || !rows.length} onClick={() => void c.run(async () => { await c.store.importPo(po, rows); onDone(); c.go('po', po.poNumber); }, `PO ${po.poNumber} created: ${box.length} cartons and ${lab.length} labels.`)}>Create PO and split into cartons and labels</button></div>
+      <div className="row" style={{ marginTop: 14 }}><button className="btn pri" disabled={exists || !rows.length} onClick={() => void c.run(async () => { await c.store.importPo(po, rows); onDone(); c.go('po', po.poNumber); }, `PO ${po.poNumber} created: ${box.length} cartons and ${lab.length} labels.`)}><FilePlus2 size={18} aria-hidden="true" />Create PO and split into cartons and labels</button></div>
     </section>
   );
 }
@@ -231,7 +239,7 @@ export function Inbox({ c }: { c: Ctx }) {
       {pos.map((m) => <MailReview key={m.id} c={c} mail={m} />)}
       {file && <PoReview c={c} bytes={file.bytes} label={file.name} onDone={() => setFile(null)} />}
       <section className="card"><h2>Add a PO PDF yourself</h2><p className="mut">Use this if a PO did not arrive by email.</p>
-        <label htmlFor="pdf">PO PDF</label><input id="pdf" type="file" accept="application/pdf" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); }} /></section>
+        <label className="btn upl" htmlFor="pdf"><FileUp size={18} aria-hidden="true" />Choose a PO PDF</label><input id="pdf" className="sr" type="file" accept="application/pdf" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); }} /></section>
       {!pos.length && !file && <section className="card empty">No new POs waiting.</section>}
       {replies.length > 0 && <><h2 style={{ margin: '18px 0 10px' }}>Vendor replies</h2><div className="stack">{replies.map((m) => <VendorReply key={m.id} c={c} mail={m} />)}</div></>}
     </>
@@ -252,11 +260,11 @@ export function Vendors({ c }: { c: Ctx }) {
           <div className="card" key={v.key}>
             <div className="row" style={{ justifyContent: 'space-between' }}><h2>{v.name}</h2>{lt.length ? <Pill cls="p-late">{lt.length} late</Pill> : <Pill cls="p-ok">All on time</Pill>}</div>
             <p className="mut" style={{ margin: '4px 0 10px' }}>{v.email}</p>
-            <p>{pos.size} open PO{pos.size === 1 ? '' : 's'} · {its.reduce((a, i) => a + i.qty, 0).toLocaleString('en-IN')} pcs still to come<br />Late items are {avg} days late on average</p>
-            <div className="row" style={{ marginTop: 10 }}><button className="btn" onClick={() => c.dlg({ t: 'remind', who: v.key })}>Draft Gmail reminder</button></div>
+            <p>{pos.size} open PO{pos.size === 1 ? '' : 's'} · {its.reduce((a, i) => a + i.qty, 0).toLocaleString('en-IN')} pcs still to come<br />{lt.length ? `${lt.length} late item${lt.length === 1 ? '' : 's'}, ${avg} day${avg === 1 ? '' : 's'} late on average` : 'Nothing is late'}</p>
+            <div className="row" style={{ marginTop: 10 }}><button className="btn" disabled={!lt.length} title={lt.length ? undefined : 'Nothing is late for this vendor'} onClick={() => c.dlg({ t: 'remind', who: v.key })}><BellRing size={18} aria-hidden="true" />Draft Gmail reminder</button></div>
           </div>);
       })}</div>
-      <div style={{ marginTop: 16 }}><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}>Add a vendor</button></div>
+      <div style={{ marginTop: 16 }}><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>
     </>
   );
 }
@@ -288,14 +296,15 @@ export function Insights({ c }: { c: Ctx }) {
 }
 
 export function Settings({ c }: { c: Ctx }) {
+  const sheetOn = /^connected|^synced/i.test(c.snap.syncText);
   return (
     <>
       <h1>Settings</h1><p className="sub">Connections and sync.</p>
       <div className="pocards">
-        <section className="card"><h2>Google Sheet</h2><p className="mut">Sync is {c.snap.syncText}. The two-way sheet sync is still being built, so edit dates in the app for now.</p></section>
+        {sheetOn && <section className="card"><h2>Google Sheet</h2><p className="mut">Sync is {c.snap.syncText}.</p></section>}
         <section className="card"><h2>Gmail</h2><p className="mut">Emails you approve here are sent from your own Gmail by the bridge script. Reminders and quote requests are not sent until you press Send.</p></section>
       </div>
-      <section style={{ marginTop: 20 }}><h2>Needs a look</h2><p className="mut">Changes made in the sheet that differ from the app.</p><div className="card empty">Nothing to review.</div></section>
+      {sheetOn && <section style={{ marginTop: 20 }}><h2>Needs a look</h2><p className="mut">Changes made in the sheet that differ from the app.</p><div className="card empty">Nothing to review.</div></section>}
       <section style={{ marginTop: 20 }} className="card"><h2>Reasons for moving a date</h2><p className="mut">{REASONS.join(' · ')}</p></section>
     </>
   );

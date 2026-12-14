@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { Check, ListChecks, Lock, Search, Table2, Truck } from 'lucide-react';
 import { validateConfig } from '@pressloop/core';
+import { Select } from './controls';
 import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
 import { D, daysBetween, fmt } from './model';
@@ -54,8 +56,8 @@ export function Tracker({ c }: { c: Ctx }) {
     return true;
   }).sort((a, b) => (b.late - a.late) || (a.i.due < b.i.due ? -1 : a.i.due > b.i.due ? 1 : 0) || a.i.code.localeCompare(b.i.code));
 
-  const chip = <T extends string>(cur: T, set: (v: T) => void, v: T, t: string) => (
-    <button key={v} className="chip" aria-pressed={cur === v} onClick={() => set(v)}>{t}</button>
+  const chip = <T extends string>(cur: T, set: (v: T) => void, v: T, t: string, ic?: ReactNode) => (
+    <button key={v} className="chip" aria-pressed={cur === v} onClick={() => set(v)}>{ic}{t}</button>
   );
   // Show the tick at once; the saved state replaces it when the reload finishes.
   const [pend, setPend] = useState<Record<string, boolean>>({});
@@ -70,15 +72,12 @@ export function Tracker({ c }: { c: Ctx }) {
       <h1>Tracker</h1>
       <p className="sub">Where every item is stuck. Late items first.</p>
       <label htmlFor="tq" className="sr">Search tracker</label>
-      <input id="tq" type="search" placeholder="Search PO number, item code or product" value={q} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
-      <div className="filters" role="group" aria-label="View">{chip(mode, setMode, 'prod', 'Production steps')}{chip(mode, setMode, 'sheet', 'Sheet columns')}</div>
+      <div className="sbox"><Search size={18} aria-hidden="true" /><input id="tq" type="search" placeholder="Search PO number, item code or product" value={q} autoComplete="off" onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="filters" role="group" aria-label="View">{chip(mode, setMode, 'prod', 'Production steps', <ListChecks size={16} aria-hidden="true" />)}{chip(mode, setMode, 'sheet', 'Sheet columns', <Table2 size={16} aria-hidden="true" />)}</div>
       <div className="filters" role="group" aria-label="Type">{chip(type, setType, 'all', 'All')}{chip(type, setType, 'box', 'Cartons')}{chip(type, setType, 'label', 'Labels')}</div>
       <div className="filters" role="group" aria-label="Status">{chip(st, setSt, 'open', 'All open')}{chip(st, setSt, 'late', 'Late')}{chip(st, setSt, 'done', 'Delivered')}
-        <label className="sr" htmlFor="tv">Vendor</label>
-        <select id="tv" className="vsel" value={vendor} onChange={(e) => setVendor(e.target.value)}>
-          <option value="all">All vendors</option>
-          {snap.vendors.map((v) => <option key={v.key} value={v.key}>{v.name}</option>)}
-        </select>
+        <Select id="tv" label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
+          options={[{ value: 'all', label: 'All vendors' }, ...snap.vendors.map((v) => ({ value: v.key, label: v.name }))]} />
       </div>
       <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}{shown.some((r) => r.late > 0) ? ` · ${shown.filter((r) => r.late > 0).length} late` : ''}</p>
       {!shown.length && <div className="card empty">No items match. Clear the search or pick another filter.</div>}
@@ -130,17 +129,23 @@ function TrackCard({ r, c, pend, onToggle }: { r: Row; c: Ctx; pend: Record<stri
       </div>
       <p className="stuck"><b>{r.stuck}</b>{!i.delivered && r.days > 0 ? <span className="mut"> · {r.days} day{r.days === 1 ? '' : 's'} since {Object.keys(steps).length ? 'last step' : 'PO date'}</span> : null}{i.vendor ? <span className="mut"> · {c.m.vname(i.vendor)}</span> : null}</p>
       <ol className="tksteps" aria-label={`Production steps for ${i.code}`}>
-        {list.map((s) => {
+        {list.map((s, n) => {
           const k = `${i.id}|${s}`;
-          const on = k in pend ? pend[k]! : !!steps[s];
+          const isOn = (name: string) => (`${i.id}|${name}` in pend ? pend[`${i.id}|${name}`]! : !!steps[name]);
+          const on = isOn(s);
+          const missing = list.slice(0, n).find((x) => !isOn(x));
+          const later = list.slice(n + 1).find((x) => isOn(x));
+          const hint = !canTick ? 'Opens once the PO is sent to the vendor' : on ? (later ? `Untick ${later} first` : '') : (missing ? `Finish ${missing} first` : '');
+          const enabled = canTick && !hint;
           return (
-          <li key={s}>
-            <label className={`tkstep ${on ? 'on' : ''} ${canTick ? '' : 'off'}`}>
-              <input type="checkbox" checked={on} disabled={!canTick} onChange={(e) => onToggle(i, s, e.target.checked)} />
-              <span className="tkname">{s}</span>
-              <span className="tkdate">{steps[s] ? fmt(steps[s]) : on ? 'Saving…' : ''}</span>
-            </label>
-          </li>
+            <li key={s}>
+              <label className={`tkstep ${on ? 'on' : ''} ${enabled ? '' : 'off'}`} title={hint || undefined}>
+                <input type="checkbox" checked={on} disabled={!enabled} onChange={(e) => onToggle(i, s, e.target.checked)} aria-describedby={hint ? `${k}-h` : undefined} />
+                <span className="cbx" aria-hidden="true">{on ? <Check size={16} strokeWidth={3} /> : !enabled ? <Lock size={13} /> : null}</span>
+                <span className="tkt"><span className="tkname">{s}</span><span className="tkdate">{steps[s] ? fmt(steps[s]) : on ? 'Saving…' : ''}</span></span>
+                {hint && <span id={`${k}-h`} className="sr">{hint}</span>}
+              </label>
+            </li>
           );
         })}
       </ol>

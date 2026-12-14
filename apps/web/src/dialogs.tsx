@@ -4,12 +4,15 @@ import cfgRaw from '../../../config/tenants/demo.json';
 import { validateConfig } from '@pressloop/core';
 import type { Ctx, DlgState } from './ctx';
 import { fmt, inr, add } from './model';
+import { Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
+import { Choice, DatePick, Select } from './controls';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
 import { REASONS, type Draft, type Kind, type UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
 const SIGN = 'Thanks,\nArjun Print and Pack';
 const Cancel = ({ c }: { c: Ctx }) => <button className="btn" onClick={() => c.dlg(null)}>Cancel</button>;
+const REASON_OPTS = [{ value: '', label: 'No reason' }, ...REASONS.map((x) => ({ value: x, label: x }))];
 
 function MailBlock({ k, head, to, setTo, subj, setSubj, intro, setIntro, cols, rows, outro }: {
   k: number; head?: ReactNode; to: string; setTo(v: string): void; subj: string; setSubj(v: string): void; intro: string; setIntro(v: string): void;
@@ -56,9 +59,9 @@ function Remind({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'remind' }> }) {
     void c.run(() => c.store.sendReminder(name, ids, draft, send), send ? `Reminder to ${name} queued. It now shows under Waiting for replies.` : 'Saved as a draft.');
   };
   return (
-    <Dlg title={`Reminder to ${name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn" onClick={() => go(false)}>Save as Gmail draft</button><button className="btn pri" disabled={!its.length || !f.t} onClick={() => go(true)}>Send from Gmail</button></>}>
-      {its.length ? <MailBlock k={0} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} /> : <p className="mut">Nothing is late for {name}.</p>}
-      <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'It goes out from your Gmail within a few minutes of pressing Send.'}</p>
+    <Dlg title={`Reminder to ${name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn" disabled={!its.length || !f.t} onClick={() => go(false)}><Save size={18} aria-hidden="true" />Save as Gmail draft</button><button className="btn pri" disabled={!its.length || !f.t} onClick={() => go(true)}><SendIcon size={18} aria-hidden="true" />Send from Gmail</button></>}>
+      {its.length ? <MailBlock k={0} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} /> : <p className="mut emptyline"><Check size={18} aria-hidden="true" />Nothing is late for {name}, so there is nothing to chase.</p>}
+      {its.length > 0 && <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'It goes out from your Gmail within a few minutes of pressing Send.'}</p>}
     </Dlg>
   );
 }
@@ -67,10 +70,10 @@ function DateD({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'date' }> }) {
   const i = c.m.byId.get(d.id)!;
   const [nd, setNd] = useState(i.due), [r, setR] = useState(''), [n, setN] = useState('');
   return (
-    <Dlg title={`Change due date for ${i.code}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); if (nd && nd !== i.due) void c.run(() => c.store.setDue(i.id, nd, [r, n].filter(Boolean).join(': ')), `${i.code} now due ${fmt(nd)}.`); }}>Save date</button></>}>
+    <Dlg title={`Change due date for ${i.code}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!nd || nd === i.due} title={nd === i.due ? 'Pick a different date first' : undefined} onClick={() => { c.dlg(null); if (nd && nd !== i.due) void c.run(() => c.store.setDue(i.id, nd, [r, n].filter(Boolean).join(': ')), `${i.code} now due ${fmt(nd)}.`); }}><CalendarClock size={18} aria-hidden="true" />Save date</button></>}>
       <p className="mut">PO {i.po} · now {fmt(i.due)}</p>
-      <label htmlFor="nd">New date</label><input id="nd" type="date" value={nd} onChange={(e) => setNd(e.target.value)} />
-      <label htmlFor="nr">Reason (optional)</label><select id="nr" value={r} onChange={(e) => setR(e.target.value)}><option value="">No reason</option>{REASONS.map((x) => <option key={x}>{x}</option>)}</select>
+      <label htmlFor="nd">New date</label><DatePick id="nd" value={nd} onChange={setNd} base={i.due} />
+      <label id="nrl">Reason (optional)</label><Choice label="Reason" value={r} options={REASON_OPTS} onChange={setR} />
       <label htmlFor="nn">Note (optional)</label><input id="nn" type="text" value={n} onChange={(e) => setN(e.target.value)} />
     </Dlg>
   );
@@ -79,10 +82,10 @@ function DateD({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'date' }> }) {
 function Reply({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'reply' }> }) {
   const [nd, setNd] = useState(add(c.snap.today, 5)), [r, setR] = useState('');
   return (
-    <Dlg title={`Log reply from ${d.w.who}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.logReply(d.w, nd, r), `${d.w.who}'s reply saved. Due dates updated.`); }}>Save reply</button></>}>
+    <Dlg title={`Log reply from ${d.w.who}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!nd} onClick={() => { c.dlg(null); void c.run(() => c.store.logReply(d.w, nd, r), `${d.w.who}'s reply saved. Due dates updated.`); }}><Save size={18} aria-hidden="true" />Save reply</button></>}>
       <p className="mut">{d.w.ids.length} item{d.w.ids.length === 1 ? '' : 's'} were chased {d.w.at}.</p>
-      <label htmlFor="rd">New delivery date they gave</label><input id="rd" type="date" value={nd} onChange={(e) => setNd(e.target.value)} />
-      <label htmlFor="rr">Reason (optional)</label><select id="rr" value={r} onChange={(e) => setR(e.target.value)}><option value="">No reason</option>{REASONS.map((x) => <option key={x}>{x}</option>)}</select>
+      <label htmlFor="rd">New delivery date they gave</label><DatePick id="rd" value={nd} onChange={setNd} base={c.snap.today} />
+      <label>Reason (optional)</label><Choice label="Reason" value={r} options={REASON_OPTS} onChange={setR} />
     </Dlg>
   );
 }
@@ -104,12 +107,11 @@ function Quote({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'quote' }> }) {
   const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(vs.map((v) => [v.key, true])));
   const drafts: Record<string, Draft> = {};
   return (
-    <Dlg title={`Review ${vs.length} quote emails`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => {
+    <Dlg title={`Review ${vs.length} quote emails`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!vs.some((v) => on[v.key])} title={vs.some((v) => on[v.key]) ? undefined : 'Tick at least one vendor'} onClick={() => {
       const chosen = vs.filter((v) => on[v.key]);
-      if (!chosen.length) { c.toast('Tick at least one vendor.'); return; }
       c.dlg(null);
       void c.run(() => c.store.sendQuoteRequests(d.po, its.filter((i) => !i.rep).map((i) => i.id), chosen.map((v) => drafts[v.key]!)), `${chosen.length} quote email${chosen.length > 1 ? 's' : ''} queued. Waiting for rates.`);
-    }}>{c.store.mode === 'demo' ? 'Send emails (demo)' : 'Send emails'}</button></>}>
+    }}><SendIcon size={18} aria-hidden="true" />{c.store.mode === 'demo' ? 'Send emails (demo)' : 'Send emails'}</button></>}>
       <p className="mut">No rates and no Biodeal name. Repeat items go only to their usual vendor. New items go to all vendors. Edit anything, untick a vendor to skip it.</p>
       {vs.map((v, k) => <QuoteMail key={v.key} c={c} k={k} v={v} its={its.filter((i) => !i.rep || i.usual === v.key)} on={!!on[v.key]} setOn={(b) => setOn({ ...on, [v.key]: b })} onDraft={(x) => { drafts[v.key] = x; }} />)}
     </Dlg>
@@ -154,13 +156,13 @@ function Award({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'award' }> }) {
     void c.run(() => c.store.award(its.map((i) => ({ itemId: i.id, vendor: sel[i.id]!, rate: rateOf(i, sel[i.id]!), decidedBy: sel[i.id] !== pick[i.id]![0] ? 'manual' : i.rep ? 'usual-vendor' : pick[i.id]![1] === 'lowest rate' ? 'lowest-rate' : pick[i.id]![1] === 'tie, fewer items' ? 'fewest-open-items' : pick[i.id]![1] === 'tie, less delay' ? 'least-delay' : 'manual' }))), 'Jobs awarded. Usual vendors updated for these items.');
   };
   return (
-    <Dlg title="Choose a vendor for each item" onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={go}>Award jobs</button></>}>
+    <Dlg title="Choose a vendor for each item" onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={go}><AwardIcon size={18} aria-hidden="true" />Award jobs</button></>}>
       <table className="resp"><thead><tr><th>Item</th><th>Rates</th><th>Vendor</th></tr></thead><tbody>
         {its.map((i) => (
           <tr key={i.id}>
             <td><b>{i.code}</b> <span className={`pill ${i.rep ? 'p-rep' : 'p-new'}`}>{i.rep ? 'Repeat' : 'New'}</span><small>{i.qty.toLocaleString('en-IN')} pcs</small><small>Picked: {pick[i.id]![1]}</small></td>
             <td data-l="Rates">{vs.map((v) => { const q = i.quotes.find((x) => x.vendor === v.key)?.rate; const ok = valid(i, v.key); return <div key={v.key}>{v.name}: {q ? '₹' + q : '-'}{q && !ok ? ' (check)' : ''}</div>; })}</td>
-            <td data-l="Vendor"><select aria-label={`Vendor for ${i.code}`} value={sel[i.id]} onChange={(e) => setSel({ ...sel, [i.id]: e.target.value })}>{vs.map((v) => <option key={v.key} value={v.key}>{v.name}</option>)}</select></td>
+            <td data-l="Vendor"><Select label={`Vendor for ${i.code}`} value={sel[i.id]!} options={vs.map((v) => ({ value: v.key, label: v.name }))} onChange={(x) => setSel({ ...sel, [i.id]: x })} /></td>
           </tr>))}
       </tbody></table>
       <p className="note">Estimated margin on these items: {inr(margin)}</p>
@@ -184,7 +186,7 @@ function Send({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'send' }> }) {
   const keys = [...new Set(its.map((i) => i.vendor).filter(Boolean))] as string[];
   const drafts: Record<string, Draft> = {};
   return (
-    <Dlg title={d.kind === 'box' ? 'Review PO emails' : 'Review PO email to the label vendor'} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.sendPo(d.po, d.kind, its.map((i) => i.id), keys.map((k) => drafts[k]!)), 'PO queued. The vendor clock starts today.'); }}>{`Send ${keys.length} email${keys.length > 1 ? 's' : ''}${c.store.mode === 'demo' ? ' (demo)' : ''}`}</button></>}>
+    <Dlg title={d.kind === 'box' ? 'Review PO emails' : 'Review PO email to the label vendor'} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.sendPo(d.po, d.kind, its.map((i) => i.id), keys.map((k) => drafts[k]!)), 'PO queued. The vendor clock starts today.'); }}><SendIcon size={18} aria-hidden="true" />{`Send ${keys.length} email${keys.length > 1 ? 's' : ''}${c.store.mode === 'demo' ? ' (demo)' : ''}`}</button></>}>
       {keys.map((k, n) => <SendMail key={k} c={c} k={n} vkey={k} vname={c.m.vname(k)} its={its.filter((i) => i.vendor === k)} kind={d.kind} email={c.snap.vendors.find((v) => v.key === k)?.email ?? ''} onDraft={(x) => { drafts[k] = x; }} />)}
       <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'The vendor gets the PO from your Gmail within a few minutes.'}</p>
     </Dlg>
@@ -195,7 +197,7 @@ function Deliver({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'deliver' }> }) {
   const its = c.snap.items.filter((i) => i.po === d.po && i.kind === d.kind && !i.delivered);
   const [n, setN] = useState<Record<string, number>>({});
   return (
-    <Dlg title="Record delivery" onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.recordDelivery(its.map((i) => ({ itemId: i.id, arrived: n[i.id] ?? 0 }))), 'Delivery saved.'); }}>Save delivery</button></>}>
+    <Dlg title="Record delivery" onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.recordDelivery(its.map((i) => ({ itemId: i.id, arrived: n[i.id] ?? 0 }))), 'Delivery saved.'); }} disabled={!its.some((i) => (n[i.id] ?? 0) > 0)}><Truck size={18} aria-hidden="true" />Save delivery</button></>}>
       <p className="mut">Enter how many pieces arrived. Less than ordered keeps the item open.</p>
       <table className="resp"><thead><tr><th>Item</th><th>Ordered</th><th>Arrived</th></tr></thead><tbody>
         {its.map((i) => <tr key={i.id}><td><b>{i.code}</b></td><td data-l="Ordered">{i.qty.toLocaleString('en-IN')}</td><td data-l="Arrived"><input type="number" min={0} value={n[i.id] ?? 0} aria-label={`Pieces arrived for ${i.code}`} onChange={(e) => setN({ ...n, [i.id]: +e.target.value || 0 })} /></td></tr>)}
@@ -207,11 +209,11 @@ function Deliver({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'deliver' }> }) {
 function VendorD({ c }: { c: Ctx }) {
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [kind, setKind] = useState<Kind>('box'), [err, setErr] = useState(false);
   return (
-    <Dlg title="Add a vendor" onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { if (!name.trim()) { setErr(true); return; } c.dlg(null); void c.run(() => c.store.addVendor(name.trim(), email, kind), `${name} added.`); }}>Add vendor</button></>}>
+    <Dlg title="Add a vendor" onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { if (!name.trim()) { setErr(true); return; } c.dlg(null); void c.run(() => c.store.addVendor(name.trim(), email, kind), `${name} added.`); }}><UserPlus size={18} aria-hidden="true" />Add vendor</button></>}>
       <label htmlFor="vn">Name</label><input id="vn" type="text" value={name} aria-invalid={err} onChange={(e) => setName(e.target.value)} />
       {err && <p className="flag" role="alert">Enter the vendor name.</p>}
       <label htmlFor="ve">Email</label><input id="ve" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <label htmlFor="vk">Makes</label><select id="vk" value={kind} onChange={(e) => setKind(e.target.value as Kind)}><option value="box">Cartons</option><option value="label">Labels</option></select>
+      <label>Makes</label><Choice label="Makes" value={kind} options={[{ value: 'box', label: 'Cartons' }, { value: 'label', label: 'Labels' }]} onChange={(x) => setKind(x as Kind)} />
     </Dlg>
   );
 }

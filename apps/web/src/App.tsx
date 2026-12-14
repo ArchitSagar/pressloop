@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { createDemoStore } from './demoStore';
 import { createLiveStore, liveConfigured, supabase } from './liveStore';
@@ -7,35 +7,59 @@ import type { Ctx, DlgState, Flt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
+import { BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Settings as SettingsIcon, ShieldCheck, Truck, TriangleAlert, Workflow } from 'lucide-react';
 import { Inbox, Insights, POs, PoPage, Settings, Today, Vendors } from './views';
 
-const NAV: [View, string, string][] = [['today', 'Today', '◉'], ['pos', 'POs', '▤'], ['tracker', 'Tracker', '▦'], ['inbox', 'Inbox', '✉'], ['vendors', 'Vendors', '☰'], ['insights', 'Insights', '▥']];
+const NAV: [View, string, ReactNode][] = [
+  ['today', 'Today', <CalendarCheck size={20} />], ['pos', 'POs', <FileText size={20} />], ['tracker', 'Tracker', <ListChecks size={20} />],
+  ['inbox', 'Inbox', <InboxIcon size={20} />], ['vendors', 'Vendors', <Truck size={20} />], ['insights', 'Insights', <BarChart3 size={20} />],
+];
 const VIEWS = ['today', 'pos', 'tracker', 'inbox', 'vendors', 'insights', 'settings'];
 
 function Login() {
-  const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
+  const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [ok, setOk] = useState(false), [busy, setBusy] = useState(false), [show, setShow] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true); setMsg('');
+    setBusy(true); setMsg(''); setOk(false);
     const { error } = await supabase!.auth.signInWithPassword({ email, password: pw });
-    if (error) setMsg(error.message);
+    if (error) setMsg(error.message.toLowerCase().includes('invalid') ? 'That email or password is not right.' : error.message);
     setBusy(false);
   };
   const magic = async () => {
     if (!email) { setMsg('Enter your email first.'); return; }
+    setBusy(true);
     const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } });
+    setBusy(false);
+    setOk(!error);
     setMsg(error ? error.message : 'Check your email for the sign-in link.');
   };
   return (
-    <div className="login">
-      <div className="brand" style={{ paddingLeft: 0 }}><span className="logo" aria-hidden="true">P</span>PressLoop</div>
-      <form className="card" onSubmit={submit}>
-        <h2>Sign in</h2>
-        <label htmlFor="em">Email</label><input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
-        <label htmlFor="pw">Password</label><input id="pw" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
-        {msg && <p className="errtxt" role="alert">{msg}</p>}
-        <div className="row" style={{ marginTop: 12 }}><button className="btn pri" disabled={busy}>Sign in</button><button type="button" className="btn" onClick={magic}>Email me a link</button></div>
-      </form>
+    <div className="loginpage">
+      <aside className="lbrand">
+        <div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+        <h1>Every PO, every vendor, one clear page.</h1>
+        <ul>
+          <li><Workflow size={20} aria-hidden="true" /><span>POs read straight from Gmail and split into cartons and labels</span></li>
+          <li><ListChecks size={20} aria-hidden="true" /><span>Production steps tracked for every item, late ones first</span></li>
+          <li><ShieldCheck size={20} aria-hidden="true" /><span>Your data stays private to your business</span></li>
+        </ul>
+      </aside>
+      <main className="lform">
+        <form onSubmit={submit} aria-labelledby="lt">
+          <div className="brand lmobile"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+          <h2 id="lt">Sign in</h2>
+          <p className="mut">Welcome back. Enter your details to open your business.</p>
+          <label htmlFor="em">Email</label>
+          <div className="inp"><Mail size={18} aria-hidden="true" /><input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" placeholder="you@company.com" required /></div>
+          <label htmlFor="pw">Password</label>
+          <div className="inp"><Lock size={18} aria-hidden="true" /><input id="pw" type={show ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" placeholder="Your password" required />
+            <button type="button" className="ib" aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} onClick={() => setShow(!show)}>{show ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button></div>
+          {msg && <p className={ok ? 'okmsg' : 'errtxt'} role="alert">{!ok && <TriangleAlert size={16} aria-hidden="true" />}{msg}</p>}
+          <button className="btn pri wide" type="submit" disabled={busy || !email || !pw}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <div className="or"><span>or</span></div>
+          <button type="button" className="btn wide" onClick={magic} disabled={busy}><Mail size={18} aria-hidden="true" />Email me a sign-in link</button>
+        </form>
+      </main>
     </div>
   );
 }
@@ -74,7 +98,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
         <a key={k} href={`#${k}`} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>
           <span aria-hidden="true">{ic}</span>{l}{k === 'inbox' && newPos > 0 && <span className="badge">{newPos}<span className="sr"> new</span></span>}
         </a>))}
-      <a className="only-desk" href="#settings" aria-current={view === 'settings' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go('settings'); }}><span aria-hidden="true">⚙</span>Settings</a>
+      <a className="only-desk" href="#settings" aria-current={view === 'settings' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go('settings'); }}><span aria-hidden="true"><SettingsIcon size={20} /></span>Settings</a>
     </>
   );
   return (
@@ -84,8 +108,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
         <aside className="side">
           <div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
           <nav className="nav" aria-label="Main">{nav}</nav>
-          <a className="syncchip" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><span className="dot" />Google Sheet {snap.syncText}</a>
-          {onSignOut && <button className="btn sm only-desk" onClick={onSignOut}>Sign out</button>}
+          {/^connected|^synced/i.test(snap.syncText) && <a className="syncchip" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><span className="dot" />Google Sheet {snap.syncText}</a>}
+          {onSignOut && <button className="btn sm only-desk signout" onClick={onSignOut}><LogOut size={16} aria-hidden="true" />Sign out</button>}
         </aside>
         <div>
           <header className="top"><div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div><a className="btn sm" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}>Settings</a></header>
