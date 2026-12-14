@@ -59,7 +59,7 @@ function Remind({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'remind' }> }) {
     void c.run(() => c.store.sendReminder(name, ids, draft, send), send ? `Reminder to ${name} queued. It now shows under Waiting for replies.` : 'Saved as a draft.');
   };
   return (
-    <Dlg title={`Reminder to ${name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn" disabled={!its.length || !f.t} onClick={() => go(false)}><Save size={18} aria-hidden="true" />Save as Gmail draft</button><button className="btn pri" disabled={!its.length || !f.t} onClick={() => go(true)}><SendIcon size={18} aria-hidden="true" />Send from Gmail</button></>}>
+    <Dlg title={`Reminder to ${name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} />{its.length > 0 && <button className="btn" disabled={!f.t} onClick={() => go(false)}><Save size={18} aria-hidden="true" />Save as Gmail draft</button>}{its.length > 0 && <button className="btn pri" disabled={!f.t} onClick={() => go(true)}><SendIcon size={18} aria-hidden="true" />Send from Gmail</button>}</>}>
       {its.length ? <MailBlock k={0} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} /> : <p className="mut emptyline"><Check size={18} aria-hidden="true" />Nothing is late for {name}, so there is nothing to chase.</p>}
       {its.length > 0 && <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'It goes out from your Gmail within a few minutes of pressing Send.'}</p>}
     </Dlg>
@@ -72,7 +72,7 @@ function DateD({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'date' }> }) {
   return (
     <Dlg title={`Change due date for ${i.code}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!nd || nd === i.due} title={nd === i.due ? 'Pick a different date first' : undefined} onClick={() => { c.dlg(null); if (nd && nd !== i.due) void c.run(() => c.store.setDue(i.id, nd, [r, n].filter(Boolean).join(': ')), `${i.code} now due ${fmt(nd)}.`); }}><CalendarClock size={18} aria-hidden="true" />Save date</button></>}>
       <p className="mut">PO {i.po} · now {fmt(i.due)}</p>
-      <label htmlFor="nd">New date</label><DatePick id="nd" value={nd} onChange={setNd} base={i.due} />
+      <label htmlFor="nd">New date</label><DatePick id="nd" autoFocus value={nd} onChange={setNd} base={i.due} />
       <label id="nrl">Reason (optional)</label><Choice label="Reason" value={r} options={REASON_OPTS} onChange={setR} />
       <label htmlFor="nn">Note (optional)</label><input id="nn" type="text" value={n} onChange={(e) => setN(e.target.value)} />
     </Dlg>

@@ -127,7 +127,7 @@ function TrackCard({ r, c, pend, onToggle }: { r: Row; c: Ctx; pend: Record<stri
           <small>Due {fmt(i.due)}{i.est ? ' (est.)' : ''}</small>
         </div>
       </div>
-      <p className="stuck"><b>{r.stuck}</b>{!i.delivered && r.days > 0 ? <span className="mut"> · {r.days} day{r.days === 1 ? '' : 's'} since {Object.keys(steps).length ? 'last step' : 'PO date'}</span> : null}{i.vendor ? <span className="mut"> · {c.m.vname(i.vendor)}</span> : null}</p>
+      <p className="tkstuck"><b>{r.stuck}</b>{!i.delivered && r.days > 0 ? <span className="mut"> · {r.days} day{r.days === 1 ? '' : 's'} since {Object.keys(steps).length ? 'last step' : 'PO date'}</span> : null}{i.vendor ? <span className="mut"> · {c.m.vname(i.vendor)}</span> : null}</p>
       <ol className="tksteps" aria-label={`Production steps for ${i.code}`}>
         {list.map((s, n) => {
           const k = `${i.id}|${s}`;

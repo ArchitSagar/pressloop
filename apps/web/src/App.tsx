@@ -36,7 +36,7 @@ function Login() {
   return (
     <div className="loginpage">
       <aside className="lbrand">
-        <div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+        <div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div>
         <h1>Every PO, every vendor, one clear page.</h1>
         <ul>
           <li><Workflow size={20} aria-hidden="true" /><span>POs read straight from Gmail and split into cartons and labels</span></li>
@@ -46,7 +46,7 @@ function Login() {
       </aside>
       <main className="lform">
         <form onSubmit={submit} aria-labelledby="lt">
-          <div className="brand lmobile"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+          <div className="brand lmobile"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div>
           <h2 id="lt">Sign in</h2>
           <p className="mut">Welcome back. Enter your details to open your business.</p>
           <label htmlFor="em">Email</label>
@@ -106,13 +106,13 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
       <a className="skip" href="#main">Skip to content</a>
       <div className="app">
         <aside className="side">
-          <div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div>
+          <div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div>
           <nav className="nav" aria-label="Main">{nav}</nav>
           {/^connected|^synced/i.test(snap.syncText) && <a className="syncchip" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><span className="dot" />Google Sheet {snap.syncText}</a>}
           {onSignOut && <button className="btn sm only-desk signout" onClick={onSignOut}><LogOut size={16} aria-hidden="true" />Sign out</button>}
         </aside>
         <div>
-          <header className="top"><div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div><a className="btn sm" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}>Settings</a></header>
+          <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
             {view === 'today' && <Today c={c} />}

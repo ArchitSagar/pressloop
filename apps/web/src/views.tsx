@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, BellRing, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
+import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
 import { isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
@@ -11,7 +11,7 @@ const cfg = validateConfig(cfgRaw);
 const BTN_ICON: Record<string, ReactNode> = {
   'Review PO': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
   'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />,
-  'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />,
+  'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />, 'Demo: simulate vendor replies': <Mail size={18} />,
 };
 const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
 const TODO_ICON: Record<string, ReactNode> = { '✉': <Mail size={18} />, '✎': <PenLine size={18} />, '⏰': <BellRing size={18} /> };
@@ -70,7 +70,7 @@ export function Today({ c }: { c: Ctx }) {
       </div></section>
       <section><h2>Waiting for replies</h2>
         {snap.waiting.length ? <div className="stack">{snap.waiting.map((w) => (
-          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}>Log reply</button>}</div>
+          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}><MessageSquareReply size={18} aria-hidden="true" />Log reply</button>}</div>
         ))}</div> : <div className="card empty">No open chases. Reminders you send appear here until a vendor replies.</div>}
       </section>
       <section><h2>Due in the next 7 days</h2>
@@ -100,7 +100,7 @@ export function POs({ c }: { c: Ctx }) {
     <>
       <h1>POs</h1><p className="sub">Most urgent first.</p>
       <label htmlFor="q" className="sr">Search POs</label>
-      <input id="q" type="search" placeholder="Search PO number, item code or product" value={f.q} autoComplete="off" onChange={(e) => c.setFlt({ ...f, q: e.target.value })} />
+      <div className="sbox"><Search size={18} aria-hidden="true" /><input id="q" type="search" placeholder="Search PO number, item code or product" value={f.q} autoComplete="off" onChange={(e) => c.setFlt({ ...f, q: e.target.value })} /></div>
       <div className="filters" role="group" aria-label="Type">{chip('type', 'all', 'All')}{chip('type', 'box', 'Cartons')}{chip('type', 'label', 'Labels')}</div>
       <div className="filters" role="group" aria-label="Status">{chip('st', 'open', 'All open')}{chip('st', 'late', 'Late')}{chip('st', 'soon', 'Due in 3 days')}{chip('st', 'bio', 'Waiting on Biodeal')}{chip('st', 'you', 'Waiting on you')}{chip('st', 'done', 'Delivered')}</div>
       <p className="mut">{P.length} PO{P.length === 1 ? '' : 's'}</p>
@@ -150,7 +150,7 @@ export function PoPage({ c }: { c: Ctx }) {
                 <td><b>{i.code}</b> <span className={`pill ${i.rep ? 'p-rep' : 'p-new'}`}>{i.rep ? 'Repeat' : 'New'}</span><small>{i.desc}</small>{i.rem && <small>Note: {i.rem}</small>}</td>
                 <td className="num" data-l="Qty">{i.qty.toLocaleString('en-IN')}</td>
                 <td data-l="Vendor">{m.vname(i.vendor) || 'Not chosen yet'}</td>
-                <td data-l="Due">{fmt(i.due)}{i.est ? ' (est.)' : ''} {!i.delivered && <button className="btn sm" aria-label={`Change due date for ${i.code}`} onClick={() => c.dlg({ t: 'date', id: i.id })}>Change</button>}</td>
+                <td data-l="Due"><div className="duecell">{fmt(i.due)}{i.est ? ' (est.)' : ''} {!i.delivered && <button className="btn sm" aria-label={`Change due date for ${i.code}`} onClick={() => c.dlg({ t: 'date', id: i.id })}><CalendarClock size={16} aria-hidden="true" />Change</button>}</div></td>
                 <td data-l="Status"><ItemPill i={i} m={m} /></td>
               </tr>))}</tbody>
           </table>
@@ -223,8 +223,8 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
       <p className="mut">Rates read for {good.length} of {rows.length} items.</p>
       {rows.filter((x) => x.bad).map((x) => <p className="flag" key={x.i.id}>{x.i.code}: ₹{x.rate} looks too high. Check before using.</p>)}
       {rows.filter((x) => x.rate == null).map((x) => <p className="flag" key={x.i.id}>{x.i.code}: no rate found in the reply.</p>)}
-      <div className="row"><button className="btn pri" disabled={!good.length} onClick={() => void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.')}>Save rates that are OK</button>
-        <button className="btn" onClick={() => void c.run(() => c.store.markInboxDone(mail.id))}>Dismiss</button></div>
+      <div className="row"><button className="btn pri" disabled={!good.length} onClick={() => void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.')}><SaveI size={18} aria-hidden="true" />Save rates that are OK</button>
+        <button className="btn" onClick={() => void c.run(() => c.store.markInboxDone(mail.id))}><XI size={18} aria-hidden="true" />Dismiss</button></div>
     </div>
   );
 }

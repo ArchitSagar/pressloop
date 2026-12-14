@@ -13,8 +13,8 @@ export const longDate = (s: string) => {
 };
 
 /** Date field with quick picks and an inline month calendar. */
-export function DatePick({ id, value, onChange, base, min, quick = [3, 7, 14] }: {
-  id: string; value: string; onChange: (v: string) => void; base: string; min?: string; quick?: number[];
+export function DatePick({ id, value, onChange, base, min, quick = [3, 7, 14], autoFocus }: {
+  autoFocus?: boolean; id: string; value: string; onChange: (v: string) => void; base: string; min?: string; quick?: number[];
 }) {
   const [open, setOpen] = useState(false);
   const start = D(value || base);
@@ -27,7 +27,7 @@ export function DatePick({ id, value, onChange, base, min, quick = [3, 7, 14] }:
   const pick = (v: string) => { onChange(v); const d = D(v); setYm({ y: d.getUTCFullYear(), m: d.getUTCMonth() }); };
   return (
     <div className="dp">
-      <button type="button" id={id} className="field" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" id={id} data-autofocus={autoFocus ? "" : undefined} className="field" aria-expanded={open} onClick={() => setOpen(!open)}>
         <CalendarDays size={18} aria-hidden="true" /><span>{value ? longDate(value) : 'Pick a date'}</span><ChevronDown size={18} aria-hidden="true" className="chev" />
       </button>
       <div className="quick" role="group" aria-label="Quick picks">
@@ -74,7 +74,8 @@ export function Select({ id, value, options, onChange, label, className = '', ic
     const r = btn.current!.getBoundingClientRect();
     const need = Math.min(options.length * 44 + 8, 280);
     const up = r.bottom + need > innerHeight - 8 && r.top > need;
-    setPos({ top: up ? r.top - 4 : r.bottom + 4, left: r.left, width: Math.max(r.width, 180), up });
+    const w = Math.max(r.width, 180);
+    setPos({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, up });
     setHi(Math.max(0, options.findIndex((o) => o.value === value)));
     setOpen(true);
   };
@@ -87,7 +88,8 @@ export function Select({ id, value, options, onChange, label, className = '', ic
     const away = () => setOpen(false);
     document.addEventListener('pointerdown', down);
     addEventListener('resize', away);
-    return () => { document.removeEventListener('pointerdown', down); removeEventListener('resize', away); };
+    addEventListener('scroll', away, true);
+    return () => { document.removeEventListener('pointerdown', down); removeEventListener('resize', away); removeEventListener('scroll', away, true); };
   }, [open]);
   useEffect(() => { if (open) list.current?.focus(); }, [open]);
 
@@ -129,7 +131,7 @@ export function Choice({ value, options, onChange, label }: { value: string; opt
     <div className="chips" role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className="chip" onClick={() => onChange(o.value)}>
-          {value === o.value && <Check size={14} aria-hidden="true" />}{o.label}
+          <span className="ck" aria-hidden="true">{value === o.value && <Check size={14} />}</span>{o.label}
         </button>
       ))}
     </div>

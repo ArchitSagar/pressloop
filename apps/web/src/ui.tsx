@@ -83,12 +83,11 @@ export function Dlg({ title, children, foot, onClose }: { title: string; childre
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal();
-    const f = d.querySelector<HTMLElement>('.db input,.db select,.db textarea') ?? d.querySelector<HTMLElement>('.df .pri');
-    f?.focus();
+    (d.querySelector<HTMLElement>('[data-autofocus]') ?? d.querySelector<HTMLElement>('#dlgt'))?.focus();
   }, []);
   return (
     <dialog ref={ref} aria-labelledby="dlgt" onClose={onClose} onCancel={onClose}>
-      <div className="dh"><h2 id="dlgt">{title}</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
+      <div className="dh"><h2 id="dlgt" tabIndex={-1}>{title}</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
       <div className="db">{children}</div>
       <div className="df">{foot}</div>
     </dialog>
