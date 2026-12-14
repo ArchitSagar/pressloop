@@ -100,6 +100,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     },
 
     async importPo(po, rows) {
+      // Few round trips on purpose: look up everything once, then insert in bulk.
       let { data: c } = await db.from('customers').select('id').eq('key', 'biodeal').limit(1).maybeSingle();
       if (!c) {
         const r = await db.from('customers').insert({ tenant_id: tenantId, key: 'biodeal', name: 'BIOTEST PHARMACEUTICALS LIMITED', parser: 'biodeal-po-v1' }).select('id').single();
@@ -109,26 +110,30 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const customerId = c!.id as string;
       const { data: p, error: pe } = await db.from('purchase_orders').insert({ tenant_id: tenantId, customer_id: customerId, po_number: po.poNumber, po_date: po.poDate, parse_warnings: po.warnings }).select('id').single();
       fail(pe);
-      for (const r of rows) {
-        const type = r.kind === 'box' ? 'carton' : 'label';
-        let { data: it } = await db.from('items').select('id,usual_vendor_id').eq('customer_id', customerId).eq('code', r.code).limit(1).maybeSingle();
-        if (it) {
-          if (r.artworkMissing) await db.from('items').update({ artwork_status: 'missing' }).eq('id', it.id);
-        } else {
-          const ins = await db.from('items').insert({ tenant_id: tenantId, customer_id: customerId, code: r.code, type, description: r.desc, artwork_status: r.artworkMissing ? 'missing' : 'ok' }).select('id,usual_vendor_id').single();
-          fail(ins.error);
-          it = ins.data;
-        }
-        const labelVendor = r.kind === 'label' ? await vId('labelworks').catch(() => null) : null;
-        const assigned = (it!.usual_vendor_id as string | null) ?? labelVendor;
-        const { error } = await db.from('po_items').insert({
-          tenant_id: tenantId, po_id: p!.id, item_id: it!.id, sr_no: r.sr, qty: r.qty, po_rate: r.poRate,
+      const codes = rows.map((r) => r.code);
+      const { data: have, error: he } = await db.from('items').select('id,code,usual_vendor_id').eq('customer_id', customerId).in('code', codes);
+      fail(he);
+      const byCode = new Map((have ?? []).map((x: Row) => [x.code as string, x]));
+      const fresh = rows.filter((r) => !byCode.has(r.code));
+      if (fresh.length) {
+        const { data: ins, error } = await db.from('items').insert(fresh.map((r) => ({ tenant_id: tenantId, customer_id: customerId, code: r.code, type: r.kind === 'box' ? 'carton' : 'label', description: r.desc, artwork_status: r.artworkMissing ? 'missing' : 'ok' }))).select('id,code,usual_vendor_id');
+        fail(error);
+        (ins ?? []).forEach((x: Row) => byCode.set(x.code, x));
+      }
+      const missing = rows.filter((r) => r.artworkMissing && byCode.get(r.code) && (have ?? []).some((h: Row) => h.code === r.code)).map((r) => byCode.get(r.code)!.id);
+      if (missing.length) await db.from('items').update({ artwork_status: 'missing' }).in('id', missing);
+      const labelVendor = rows.some((r) => r.kind === 'label') ? await vId('labelworks').catch(() => null) : null;
+      const { error } = await db.from('po_items').insert(rows.map((r) => {
+        const it = byCode.get(r.code)!;
+        const assigned = (it.usual_vendor_id as string | null) ?? (r.kind === 'label' ? labelVendor : null);
+        return {
+          tenant_id: tenantId, po_id: p!.id, item_id: it.id, sr_no: r.sr, qty: r.qty, po_rate: r.poRate,
           expected_delivery: r.expected, original_delivery: r.expected, is_repeat: r.rep,
           assigned_vendor_id: assigned, stage: assigned ? 'awarded' : 'new',
-          award_decided_by: it!.usual_vendor_id ? 'usual-vendor' : labelVendor ? 'slab' : null,
-        });
-        fail(error);
-      }
+          award_decided_by: it.usual_vendor_id ? 'usual-vendor' : assigned ? 'slab' : null,
+        };
+      }));
+      fail(error);
       await audit('po.import', 'purchase_orders', p!.id, { po: po.poNumber, items: rows.length });
     },
 
