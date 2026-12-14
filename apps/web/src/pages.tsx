@@ -1,15 +1,13 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight, CheckCircle2, ExternalLink, FileSpreadsheet, LogOut, Mail, Monitor, Moon, Pencil, Plus, Search, Sun, Truck } from 'lucide-react';
-import { validateConfig } from '@pressloop/core';
-import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
 import { D, daysBetween, fmt } from './model';
 import { Select } from './controls';
 import { stepsOf, stuckOf } from './tracker';
 import { useTheme } from './theme';
+import { getSettings } from './settings';
 import type { Kind, UItem } from './store';
 
-const cfg = validateConfig(cfgRaw);
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -229,7 +227,8 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
   const { snap } = c;
   const sheetOn = /^connected|^synced/i.test(snap.syncText);
   const vs = snap.allVendors ?? snap.vendors;
-  const fixed = <span className="tag">Set for your business</span>;
+  const st = getSettings();
+  const edit = (section: 'reminders' | 'customer' | 'email' | 'steps') => <button className="btn sm" onClick={() => c.dlg({ t: 'settings', section })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {section}</span></button>;
   return (
     <>
       <h1>Settings</h1><p className="sub">Vendors, reminders, connections and how the app looks.</p>
@@ -248,15 +247,18 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
       </section>
 
       <div className="pocards" style={{ marginTop: 14 }}>
-        <section className="card"><h2>Reminders {fixed}</h2>
+        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Reminders</h2>{edit('reminders')}</div>
           <p>Sent by <b>Gmail</b>, from your own account, after you press Send.</p>
-          <p className="mut">A reminder is offered when an item is {cfg.reminders.delayGraceDays === 0 ? 'past its due date' : `more than ${cfg.reminders.delayGraceDays} days past its due date`}.</p>
-          <p className="mut">Chase subject: {(cfg.emailTemplates?.chase?.subject ?? '').replace('{{count}}', 'N')}</p></section>
-        <section className="card"><h2>Customer and emails {fixed}</h2>
+          <p className="mut">A reminder is offered when an item is {st.reminders.graceDays === 0 ? 'past its due date' : `more than ${st.reminders.graceDays} day${st.reminders.graceDays === 1 ? '' : 's'} past its due date`}.</p>
+          <p className="mut">Subject: {st.reminders.vendorSubject} · N items</p></section>
+        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Customer emails</h2>{edit('customer')}</div>
           <p><b>{snap.customerName}</b> is the only customer. PO PDFs are read by the Biodeal parser.</p>
-          <p className="mut">Quote request: {(cfg.emailTemplates?.quoteRequest?.columns ?? []).join(', ')}</p>
-          <p className="mut">Purchase order: {(cfg.emailTemplates?.purchaseOrder?.columns ?? []).join(', ')}</p></section>
-        <section className="card"><h2>Production steps {fixed}</h2>
+          <p className="mut">Artwork reminders go to: {st.customer.email || 'no address saved yet'}</p>
+          <p className="mut">Subject: {st.customer.artworkSubject} · N items</p></section>
+        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Vendor email subjects</h2>{edit('email')}</div>
+          <p className="mut">Quote request: {st.email.quoteSubject}</p>
+          <p className="mut">Purchase order: {st.email.poSubject}</p></section>
+        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Production steps</h2>{edit('steps')}</div>
           <p className="mut">Cartons</p><div className="tags">{stepsOf('box').map((s) => <span className="tag" key={s}>{s}</span>)}</div>
           <p className="mut" style={{ marginTop: 10 }}>Labels</p><div className="tags">{stepsOf('label').map((s) => <span className="tag" key={s}>{s}</span>)}</div></section>
         <section className="card"><h2>Connections</h2>

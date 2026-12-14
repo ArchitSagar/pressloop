@@ -11,7 +11,8 @@ export type DlgState =
   | { t: 'send'; po: string; kind: Kind }
   | { t: 'deliver'; po: string; kind: Kind }
   | { t: 'vendor' }
-  | { t: 'vendorEdit'; key: string };
+  | { t: 'vendorEdit'; key: string }
+  | { t: 'settings'; section: 'reminders' | 'customer' | 'email' | 'steps' };
 export interface TkFlt { q: string; type: 'all' | Kind; st: 'open' | 'late' | 'done'; vendor: string; stuck: string }
 export interface Flt { q: string; type: 'all' | Kind; st: string }
 export interface Ctx {

@@ -1,3 +1,4 @@
+import { setSettings } from './settings';
 import seed from './seed.json';
 import type { Draft, ImportRow, InboxMail, Slip, Snapshot, Store, UItem, Vendor, Waiting } from './store';
 
@@ -65,6 +66,7 @@ export function createDemoStore(): Store {
       i.due = date;
       i.est = false;
     },
+    async updateSettings(s) { setSettings(s); },
     async sendReminder(who, ids, _d: Draft, send) {
       if (send) waiting.unshift({ id: `w${++n + 1}`, who, at: 'today, now', ids });
     },

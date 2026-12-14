@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Select } from './controls';
 import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
+import { getSettings } from './settings';
 import { rateProgress } from './model';
 import { isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import cfgRaw from '../../../config/tenants/demo.json';
@@ -40,7 +41,7 @@ export function Today({ c }: { c: Ctx }) {
   const byV: Record<string, { pos: Set<string>; w: number; ids: string[] }> = {};
   P.forEach((p) => p.jobs.forEach((j) => {
     if (j.who === 'vendor' && j.late > 0) j.open.forEach((i) => {
-      if (i.delivered || i.hold || m.days(i.due) <= 0 || !i.vendor) return;
+      if (i.delivered || i.hold || m.days(i.due) <= getSettings().reminders.graceDays || !i.vendor) return;
       const o = (byV[i.vendor] ??= { pos: new Set(), w: 0, ids: [] });
       o.pos.add(p.id); o.ids.push(i.id); o.w = Math.max(o.w, m.days(i.due));
     });

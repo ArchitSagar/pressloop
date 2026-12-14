@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { add, fmt } from './model';
+import { getSettings, setSettings } from './settings';
 import { todayIso, type Slab, type Draft, type Kind, type Snapshot, type Store, type UItem } from './store';
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -25,6 +26,11 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     const { data, error } = await db.from('vendors').select('id,key,name,type,email,active,slabs').is('archived_at', null);
     fail(error);
     return (data ?? []) as Row[];
+  };
+  /** Fixed slab price for a quantity: the first slab the quantity fits under. */
+  const slabFor = (vs: Row[], vendorId: string, qty: number): number | null => {
+    const slabs = ((vs.find((v) => v.id === vendorId)?.slabs ?? []) as Slab[]).slice().sort((a, b) => a.upToQty - b.upToQty);
+    return slabs.find((s) => qty <= s.upToQty)?.rate ?? null;
   };
   const activeOnly = (rows: Row[]) => rows.filter((v) => v.active);
   const vId = async (key: string) => {
@@ -72,9 +78,11 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const qIb = db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
       const qUs = db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
       const qSync = db.from('audit_log').select('at,action,detail').in('action', ['sheet.synced', 'sheet.conflict']).order('id', { ascending: false }).limit(30);
+      const qSet = db.from('tenant_settings').select('settings').limit(1).maybeSingle();
       const qQr = db.from('quote_requests').select('vendor_id,po_id,sent_at').not('sent_at', 'is', null).limit(2000);
       const qQ = db.from('quotes').select('vendor_id,received_at,po_items(po_id)').limit(5000);
-      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser()]);
+      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet]);
+      setSettings(rSet.error ? null : rSet.data?.settings);
       const vs = activeOnly(vsAll);
       const byId = new Map(vsAll.map((v) => [v.id as string, v.key as string]));
       const { data, error } = rPo;
@@ -138,6 +146,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           conflicts: (rSync.data ?? []).filter((s: Row) => s.action === 'sheet.conflict').map((s: Row) => ({ at: fmtAt(s.at), text: String(s.detail?.text ?? 'A change in the sheet needs a look') })) },
         quoteResp,
         asked: (rQr.data ?? []).map((q) => ({ po: poNo.get(q.po_id) ?? '', vendor: byId.get(q.vendor_id) ?? '' })).filter((a) => a.po && a.vendor),
+        settings: getSettings(),
         account: rUser.data.user?.email ?? '',
         customerName: 'Biodeal',
         usualByCode,
@@ -167,6 +176,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       }
       const missing = rows.filter((r) => r.artworkMissing && byCode.get(r.code) && (have ?? []).some((h: Row) => h.code === r.code)).map((r) => byCode.get(r.code)!.id);
       if (missing.length) await db.from('items').update({ artwork_status: 'missing' }).in('id', missing);
+      const vsAll0 = await vendorRows();
       const labelVendor = rows.some((r) => r.kind === 'label') ? await vId('labelworks').catch(() => null) : null;
       const { error } = await db.from('po_items').insert(rows.map((r) => {
         const it = byCode.get(r.code)!;
@@ -174,7 +184,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         return {
           tenant_id: tenantId, po_id: p!.id, item_id: it.id, sr_no: r.sr, qty: r.qty, po_rate: r.poRate,
           expected_delivery: r.expected, original_delivery: r.expected, is_repeat: r.rep,
-          assigned_vendor_id: assigned, stage: assigned ? 'awarded' : 'new',
+          assigned_vendor_id: assigned, vendor_rate: r.kind === 'label' && assigned ? slabFor(vsAll0, assigned, r.qty) : null, stage: assigned ? 'awarded' : 'new',
           award_decided_by: it.usual_vendor_id ? 'usual-vendor' : assigned ? 'slab' : null,
         };
       }));
@@ -259,9 +269,26 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const { error } = await db.from('vendors').insert({ tenant_id: tenantId, key, name, email, type: kind === 'box' ? 'carton' : 'label' });
       fail(error);
     },
+    async updateSettings(s, renames) {
+      const { error } = await db.from('tenant_settings').upsert({ tenant_id: tenantId, settings: s, updated_at: new Date().toISOString() }, { onConflict: 'tenant_id' });
+      fail(error);
+      // A renamed step keeps the ticks already made under its old name.
+      for (const r of renames) {
+        const { error: e } = await db.from('item_steps').update({ step: r.to }).eq('step', r.from);
+        fail(e);
+      }
+      await audit('settings.updated', 'tenant_settings', null, { renames: renames.length });
+    },
     async updateVendor(key, patch) {
       const { error } = await db.from('vendors').update({ name: patch.name, email: patch.email || null, active: patch.active, slabs: patch.slabs ?? null }).eq('key', key);
       fail(error);
+      if (patch.slabs?.length) {
+        // Price label jobs that have no rate yet. Rates already set are left alone.
+        const { data: v } = await db.from('vendors').select('id').eq('key', key).single();
+        const { data: open } = await db.from('po_items').select('id,qty').eq('assigned_vendor_id', v!.id).is('vendor_rate', null).neq('stage', 'dispatched').is('archived_at', null).limit(500);
+        const sl = patch.slabs.slice().sort((a, b) => a.upToQty - b.upToQty);
+        await Promise.all((open ?? []).map(async (o: Row) => { const rate = sl.find((s) => Number(o.qty) <= s.upToQty)?.rate; if (rate != null) { const { error: e2 } = await db.from('po_items').update({ vendor_rate: rate }).eq('id', o.id).is('vendor_rate', null); fail(e2); } }));
+      }
       await audit('vendor.updated', 'vendors', null, { key, active: patch.active });
     },
     async markInboxDone(id) {

@@ -4,8 +4,9 @@ import cfgRaw from '../../../config/tenants/demo.json';
 import { validateConfig } from '@pressloop/core';
 import type { Ctx, DlgState } from './ctx';
 import { fmt, inr, add } from './model';
-import { X as XIcon, X, Plus, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
+import { X as XIcon, X, Plus, ChevronUp, ChevronDown, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
 import { Choice, DatePick, Select } from './controls';
+import { fill, getSettings } from './settings';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
 import { REASONS, type Draft, type Kind, type UItem } from './store';
 
@@ -42,13 +43,13 @@ function Remind({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'remind' }> }) {
   m.pos.forEach((p) => p.jobs.forEach((j) => j.open.forEach((i) => {
     if (i.delivered || i.hold) return;
     if (bio) { if (j.who === 'biodeal' && p.st === 'late') ids.push(i.id); }
-    else if (i.vendor === d.who && m.days(i.due) > 0 && (!d.po || i.po === d.po)) ids.push(i.id);
+    else if (i.vendor === d.who && m.days(i.due) > getSettings().reminders.graceDays && (!d.po || i.po === d.po)) ids.push(i.id);
   })));
   if (!ids.length && !bio && d.po) snap.items.filter((i) => i.po === d.po && i.vendor === d.who && !i.delivered).forEach((i) => ids.push(i.id));
   const its = ids.map((id) => m.byId.get(id)!);
   const name = bio ? 'Biodeal' : m.vname(d.who);
-  const email = bio ? '' : (snap.vendors.find((v) => v.key === d.who)?.email ?? '');
-  const f = useDraft(email, (bio ? 'Pending artwork' : 'Delivery date needed') + ` · ${its.length} item${its.length === 1 ? '' : 's'}`,
+  const email = bio ? getSettings().customer.email :  (snap.vendors.find((v) => v.key === d.who)?.email ?? '');
+  const f = useDraft(email, (bio ? getSettings().customer.artworkSubject : getSettings().reminders.vendorSubject) + ` · ${its.length} item${its.length === 1 ? '' : 's'}`,
     bio ? 'Hello Biodeal team,\n\nPlease share the pending artwork for these items so we can keep to the delivery date:' : `Hello ${name},\n\nPlease confirm a firm delivery date for these items. They are past their due date:`);
   const cols = ['PO', 'Item Code', 'RM/PM Material', 'Order Qty', 'Due', 'Status'];
   const rows = its.map((i) => [i.po, i.code, i.desc, i.qty, fmt(i.due), m.days(i.due) > 0 ? `${m.days(i.due)} days late` : '']);
@@ -94,7 +95,7 @@ function QuoteMail({ po, k, v, its, skip, toggleItem, on, setOn, onDraft }: {
   po: string; k: number; v: { key: string; name: string; email: string }; its: UItem[]; skip: Record<string, boolean>; toggleItem(id: string): void;
   on: boolean; setOn(b: boolean): void; onDraft(x: Draft): void;
 }) {
-  const f = useDraft(v.email, `Quotation request ${po} · ${v.name}`, `Hello ${v.name},\n\nPlease share the quotation.`);
+  const f = useDraft(v.email, fill(getSettings().email.quoteSubject, { po, vendor: v.name }), `Hello ${v.name},\n\nPlease share the quotation.`);
   const chosen = its.filter((i) => !skip[`${v.key}|${i.id}`]);
   const cols = ['Item Code', 'RM/PM Material', 'ORDER QTY'];
   const rows = chosen.map((i) => [i.code, i.desc, i.qty]);
@@ -204,7 +205,7 @@ function Award({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'award' }> }) {
 }
 
 function SendMail({ c, k, vname, its, kind, onDraft, email }: { c: Ctx; k: number; vname: string; its: UItem[]; kind: Kind; onDraft(x: Draft): void; email: string; vkey: string }) {
-  const f = useDraft(email, `Purchase order ${its[0]?.po} · ${vname}`, `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
+  const f = useDraft(email, fill(getSettings().email.poSubject, { po: its[0]?.po ?? '', vendor: vname }), `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
   const cols = ['Item Code', 'RM/PM Material', 'ORDER QTY', 'Rate (₹)', 'Delivery'];
   const rows = its.map((i) => [i.code, i.desc, i.qty, i.vendorRate != null ? String(i.vendorRate) : kind === 'label' ? 'Fixed rate' : '-', fmt(i.due)]);
   const outro = `Please confirm the delivery dates.\n\n${SIGN}`;
@@ -283,6 +284,78 @@ function VendorEditD({ c, vkey }: { c: Ctx; vkey: string }) {
   );
 }
 
+function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' | 'email' | 'steps' }) {
+  const cur = getSettings();
+  const [grace, setGrace] = useState(String(cur.reminders.graceDays)), [vsub, setVsub] = useState(cur.reminders.vendorSubject);
+  const [cemail, setCemail] = useState(cur.customer.email), [asub, setAsub] = useState(cur.customer.artworkSubject);
+  const [qsub, setQsub] = useState(cur.email.quoteSubject), [psub, setPsub] = useState(cur.email.poSubject);
+  const mk = (k: 'carton' | 'label') => cur.steps[k].map((n) => ({ orig: n, name: n }));
+  const [sc, setSc] = useState(mk('carton')), [sl, setSl] = useState(mk('label'));
+  const [err, setErr] = useState('');
+  const titles = { reminders: 'Reminder rules', customer: 'Customer emails', email: 'Vendor email subjects', steps: 'Production steps' };
+  const save = () => {
+    const next = { ...cur, reminders: { ...cur.reminders }, customer: { ...cur.customer }, email: { ...cur.email }, steps: { ...cur.steps } };
+    const renames: { kind: 'carton' | 'label'; from: string; to: string }[] = [];
+    if (section === 'reminders') {
+      const g = Number(grace);
+      if (!Number.isInteger(g) || g < 0 || g > 30) { setErr('Enter a whole number of days from 0 to 30.'); return; }
+      if (!vsub.trim()) { setErr('Enter the reminder subject.'); return; }
+      next.reminders = { graceDays: g, vendorSubject: vsub.trim() };
+    }
+    if (section === 'customer') {
+      if (cemail.trim() && !/^\S+@\S+\.\S+$/.test(cemail.trim())) { setErr('Enter a valid email address.'); return; }
+      if (!asub.trim()) { setErr('Enter the artwork reminder subject.'); return; }
+      next.customer = { email: cemail.trim(), artworkSubject: asub.trim() };
+    }
+    if (section === 'email') {
+      if (!qsub.trim() || !psub.trim()) { setErr('Enter both subjects.'); return; }
+      next.email = { quoteSubject: qsub.trim(), poSubject: psub.trim() };
+    }
+    if (section === 'steps') {
+      for (const [k, list] of [['carton', sc], ['label', sl]] as const) {
+        const names = list.map((x) => x.name.trim());
+        if (!names.length || names.some((n) => !n)) { setErr('Every step needs a name, and each list needs at least one step.'); return; }
+        if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) { setErr('Step names must be different from each other.'); return; }
+        next.steps[k] = names;
+        list.forEach((x) => { if (x.orig && x.orig !== x.name.trim()) renames.push({ kind: k, from: x.orig, to: x.name.trim() }); });
+      }
+    }
+    c.dlg(null);
+    void c.run(() => c.store.updateSettings!(next, renames), `${titles[section]} saved.`);
+  };
+  const stepEd = (label: string, list: { orig: string; name: string }[], set: (l: { orig: string; name: string }[]) => void) => (
+    <fieldset className="slabs"><legend>{label}</legend>
+      {list.map((s, n) => (
+        <div className="slab" key={n}>
+          <label className="sr" htmlFor={`st${label}${n}`}>Step {n + 1}</label>
+          <input id={`st${label}${n}`} type="text" value={s.name} onChange={(e) => set(list.map((x, k) => (k === n ? { ...x, name: e.target.value } : x)))} />
+          <button type="button" className="ib" aria-label={`Move step ${n + 1} up`} disabled={n === 0} onClick={() => { const l = [...list]; [l[n - 1], l[n]] = [l[n]!, l[n - 1]!]; set(l); }}><ChevronUp size={18} aria-hidden="true" /></button>
+          <button type="button" className="ib" aria-label={`Move step ${n + 1} down`} disabled={n === list.length - 1} onClick={() => { const l = [...list]; [l[n + 1], l[n]] = [l[n]!, l[n + 1]!]; set(l); }}><ChevronDown size={18} aria-hidden="true" /></button>
+          <button type="button" className="ib" aria-label={`Remove step ${n + 1}`} disabled={list.length === 1} onClick={() => set(list.filter((_, k) => k !== n))}><X size={18} aria-hidden="true" /></button>
+        </div>))}
+      <button type="button" className="btn sm" onClick={() => set([...list, { orig: '', name: '' }])}><Plus size={16} aria-hidden="true" />Add a step</button>
+    </fieldset>
+  );
+  return (
+    <Dlg title={titles[section]} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={save}><Save size={18} aria-hidden="true" />Save</button></>}>
+      {section === 'reminders' && <>
+        <label htmlFor="sg">Offer a reminder when an item is more than this many days past due</label><input id="sg" type="number" min="0" max="30" inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} />
+        <label htmlFor="sv1">Subject for vendor delivery reminders</label><input id="sv1" type="text" value={vsub} onChange={(e) => setVsub(e.target.value)} />
+        <p className="mut sm">The number of items is added after the subject.</p></>}
+      {section === 'customer' && <>
+        <label htmlFor="ce">Biodeal email address for artwork reminders</label><input id="ce" type="email" value={cemail} onChange={(e) => setCemail(e.target.value)} />
+        <label htmlFor="ca">Subject for artwork reminders</label><input id="ca" type="text" value={asub} onChange={(e) => setAsub(e.target.value)} /></>}
+      {section === 'email' && <>
+        <label htmlFor="qs">Quote request subject</label><input id="qs" type="text" value={qsub} onChange={(e) => setQsub(e.target.value)} />
+        <label htmlFor="ps">Purchase order subject</label><input id="ps" type="text" value={psub} onChange={(e) => setPsub(e.target.value)} />
+        <p className="mut sm">Use {'{po}'} for the PO number and {'{vendor}'} for the vendor name. You can still edit each email before it is sent.</p></>}
+      {section === 'steps' && <>{stepEd('Cartons', sc, setSc)}{stepEd('Labels', sl, setSl)}
+        <p className="mut sm">Renaming a step keeps the ticks already made. Removing a step hides it from new work and keeps its history.</p></>}
+      {err && <p className="flag" role="alert">{err}</p>}
+    </Dlg>
+  );
+}
+
 export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
   if (!d) return null;
   switch (d.t) {
@@ -294,6 +367,7 @@ export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
     case 'send': return <Send c={c} d={d} />;
     case 'deliver': return <Deliver c={c} d={d} />;
     case 'vendor': return <VendorD c={c} />;
+    case 'settings': return <SettingsD c={c} section={d.section} />;
     case 'vendorEdit': return <VendorEditD c={c} vkey={d.key} />;
   }
 }

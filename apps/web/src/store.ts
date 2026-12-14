@@ -31,6 +31,7 @@ export interface UItem {
   deliveredOn?: string;
 }
 
+import type { AppSettings } from './settings';
 export interface Slab { upToQty: number; rate: number }
 export interface Vendor { key: string; name: string; kind: Kind; email: string; active?: boolean; slabs?: Slab[] }
 export interface SheetInfo { url: string; last: string | null; history: { at: string; rows: number }[]; conflicts: { at: string; text: string }[] }
@@ -55,6 +56,7 @@ export interface Snapshot {
   /** vendors each PO's quote request was sent to */
   asked?: { po: string; vendor: string }[];
   account?: string;
+  settings?: AppSettings;
   customerName: string;
   /** item code -> usual vendor key, for every item a vendor has printed before */
   usualByCode: Record<string, string>;
@@ -80,6 +82,7 @@ export interface Store {
   sendReminder(who: string, itemIds: string[], draft: Draft, send: boolean): Promise<void>;
   logReply(w: Waiting, date: string, reason: string): Promise<void>;
   addVendor(name: string, email: string, kind: Kind): Promise<void>;
+  updateSettings?(s: AppSettings, renames: { kind: 'carton' | 'label'; from: string; to: string }[]): Promise<void>;
   updateVendor?(key: string, patch: { name: string; email: string; active: boolean; slabs?: Slab[] }): Promise<void>;
   markInboxDone(id: string): Promise<void>;
   fetchPdf?(path: string): Promise<Uint8Array>;

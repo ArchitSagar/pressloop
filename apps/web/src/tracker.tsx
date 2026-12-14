@@ -1,15 +1,13 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Check, Lock, Search, Truck, X } from 'lucide-react';
-import { validateConfig } from '@pressloop/core';
 import { Select } from './controls';
-import cfgRaw from '../../../config/tenants/demo.json';
+import { getSettings } from './settings';
 import type { Ctx } from './ctx';
 import { D, daysBetween, fmt } from './model';
 import { Pill } from './ui';
 import type { Kind, UItem } from './store';
 
-const cfg = validateConfig(cfgRaw);
-const stepsOf = (k: Kind) => cfg.itemTypes[k === 'box' ? 'carton' : 'label'].steps;
+const stepsOf = (k: Kind) => getSettings().steps[k === 'box' ? 'carton' : 'label'];
 
 interface Row { i: UItem; late: number; stuck: string; since: string; days: number; firstOpen: string | null }
 
