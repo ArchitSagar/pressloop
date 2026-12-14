@@ -152,3 +152,11 @@ table.sheet td.desc{white-space:normal;min-width:240px}
 table.sheet .num{text-align:right}
 table.sheet tr.rlate td{background:var(--bad2)}
 @media(max-width:700px){.tkh{flex-direction:column}.tkd{align-items:flex-start;text-align:left}}
+/* Busy and touch fixes */
+.busy{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60;background:var(--ink);color:#fff;border-radius:99px;padding:10px 18px;display:flex;gap:10px;align-items:center;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid #ffffff55;border-top-color:#fff;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
+.plink{display:inline-flex;align-items:center;min-height:44px}
+.top .btn.sm{min-height:44px;display:inline-flex;align-items:center}
+.skip{min-height:44px;display:flex;align-items:center}

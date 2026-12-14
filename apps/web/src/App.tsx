@@ -49,6 +49,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [flt, setFlt] = useState<Flt>({ q: '', type: 'all', st: 'open' });
   const [dlg, setDlg] = useState<DlgState | null>(null);
   const [toast, setToast] = useState('');
+  const [busy, setBusy] = useState(0);
   const timer = useRef<number>();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -58,7 +59,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
 
   const say = useCallback((t: string) => { setToast(t); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 6500); }, []);
   const go = useCallback((v: View, po?: string) => { if (po) setPoId(po); setView(v); if (v !== 'po') history.replaceState(null, '', '#' + v); scrollTo(0, 0); mainRef.current?.focus({ preventScroll: true }); }, []);
-  const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } }, [reload, say]);
+  const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { setBusy((n) => n + 1); try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } finally { setBusy((n) => n - 1); } }, [reload, say]);
 
   const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
   if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}>Sign out</button>}</div></div>;
@@ -87,7 +88,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           {onSignOut && <button className="btn sm only-desk" onClick={onSignOut}>Sign out</button>}
         </aside>
         <div>
-          <div className="top"><div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div><a className="btn sm" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}>Settings</a></div>
+          <header className="top"><div className="brand"><span className="logo" aria-hidden="true">P</span>PressLoop</div><a className="btn sm" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}>Settings</a></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
             {view === 'today' && <Today c={c} />}
@@ -101,6 +102,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           </main>
         </div>
       </div>
+      {busy > 0 && <div className="busy" role="status" aria-live="polite"><span className="spin" aria-hidden="true" />Saving, please wait…</div>}
       {toast && <div id="toast" className="on" role="status"><span>{toast}</span></div>}
       <Dialogs c={c} d={dlg} />
     </>
