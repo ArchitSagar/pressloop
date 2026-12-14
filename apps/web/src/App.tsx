@@ -7,7 +7,7 @@ import type { Ctx, DlgState, Flt, TkFlt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
-import { LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
+import { ArrowLeft, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
 import { Inbox, POs, PoPage, Today, Vendors } from './views';
 import { Insights, SheetPage, Settings } from './pages';
 import { useTheme } from './theme';
@@ -69,9 +69,14 @@ function Login() {
 function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [err, setErr] = useState('');
-  const initial = location.hash.slice(1);
-  const [view, setView] = useState<View>(VIEWS.includes(initial) ? (initial as View) : 'today');
-  const [poId, setPoId] = useState<string | null>(null);
+  const parse = (h: string): { v: View; po: string | null } => {
+    const x = h.replace(/^#/, '');
+    if (x.startsWith('po/')) return { v: 'po', po: decodeURIComponent(x.slice(3)) };
+    return { v: VIEWS.includes(x) ? (x as View) : 'today', po: null };
+  };
+  const start = parse(location.hash);
+  const [view, setView] = useState<View>(start.v);
+  const [poId, setPoId] = useState<string | null>(start.po);
   const [flt, setFlt] = useState<Flt>({ q: '', type: 'all', st: 'open' });
   const [dlg, setDlg] = useState<DlgState | null>(null);
   const [tf, setTf] = useState<TkFlt>({ q: '', type: 'all', st: 'open', vendor: 'all', stuck: '' });
@@ -83,10 +88,22 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
 
   const reload = useCallback(async () => { try { setSnap(await store.load()); setErr(''); } catch (e) { setErr((e as Error).message); } }, [store]);
   useEffect(() => { void reload(); }, [reload]);
-  useEffect(() => { const h = () => { const v = location.hash.slice(1); if (VIEWS.includes(v)) setView(v as View); }; addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
+  // The browser's own back and forward buttons move between screens, because every screen change is a history entry.
+  useEffect(() => {
+    if (history.state?.d == null) history.replaceState({ d: 0 }, '');
+    const h = () => { const p = parse(location.hash); setView(p.v); setPoId(p.po); mainRef.current?.focus({ preventScroll: true }); };
+    addEventListener('popstate', h);
+    return () => removeEventListener('popstate', h);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const say = useCallback((t: string) => { setToast(t); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 6500); }, []);
-  const go = useCallback((v: View, po?: string) => { if (po) setPoId(po); setView(v); if (v !== 'po') history.replaceState(null, '', '#' + v); scrollTo(0, 0); mainRef.current?.focus({ preventScroll: true }); }, []);
+  const go = useCallback((v: View, po?: string) => {
+    const hash = v === 'po' && po ? '#po/' + encodeURIComponent(po) : '#' + v;
+    if (location.hash !== hash) history.pushState({ d: (history.state?.d ?? 0) + 1 }, '', hash);
+    if (po) setPoId(po);
+    setView(v); scrollTo(0, 0); mainRef.current?.focus({ preventScroll: true });
+  }, []);
+  const back = useCallback(() => { if ((history.state?.d ?? 0) > 0) history.back(); else go('today'); }, [go]);
   const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { setBusy((n) => n + 1); try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } finally { setBusy((n) => n - 1); } }, [reload, say]);
 
   const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
@@ -120,6 +137,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><span className="row" style={{ gap: 4 }}><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
+            {view !== 'today' && <button className="btn sm backbtn" onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back</button>}
             {view === 'today' && <Today c={c} />}
             {view === 'pos' && <POs c={c} />}
             {view === 'tracker' && <Tracker c={c} />}

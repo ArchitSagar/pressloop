@@ -284,6 +284,18 @@ function VendorEditD({ c, vkey }: { c: Ctx; vkey: string }) {
   );
 }
 
+function CellD({ c, id, col }: { c: Ctx; id: string; col: string }) {
+  const i = c.m.byId.get(id)!;
+  const [v, setV] = useState(i.extra?.[col] ?? '');
+  const save = (val: string) => { c.dlg(null); void c.run(() => c.store.setExtra(id, col, val), val ? `${col} saved.` : `${col} cleared.`); };
+  return (
+    <Dlg title={`${col} for ${i.code}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} />{(i.extra?.[col] ?? '') !== '' && <button className="btn" onClick={() => save('')}><X size={18} aria-hidden="true" />Clear</button>}<button className="btn pri" disabled={v === (i.extra?.[col] ?? '')} onClick={() => save(v)}><Save size={18} aria-hidden="true" />Save</button></>}>
+      <p className="mut">PO {i.po}. Kept in your Google Sheet too.</p>
+      <label htmlFor="cv">{col}</label><DatePick id="cv" autoFocus value={v} onChange={setV} base={c.snap.today} quick={[]} />
+    </Dlg>
+  );
+}
+
 function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' | 'email' | 'steps' }) {
   const cur = getSettings();
   const [grace, setGrace] = useState(String(cur.reminders.graceDays)), [vsub, setVsub] = useState(cur.reminders.vendorSubject);
@@ -367,6 +379,7 @@ export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
     case 'send': return <Send c={c} d={d} />;
     case 'deliver': return <Deliver c={c} d={d} />;
     case 'vendor': return <VendorD c={c} />;
+    case 'cell': return <CellD c={c} id={d.id} col={d.col} />;
     case 'settings': return <SettingsD c={c} section={d.section} />;
     case 'vendorEdit': return <VendorEditD c={c} vkey={d.key} />;
   }

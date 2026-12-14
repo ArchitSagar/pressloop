@@ -60,6 +60,8 @@ export function createDemoStore(): Store {
         else if (r.arrived > 0) i.qty -= r.arrived;
       }
     },
+    async setRemarks(id, text) { find(id).rem = text; },
+    async setExtra(id, col, value) { const i = find(id); const e = { ...(i.extra ?? {}) }; if (value) e[col] = value; else delete e[col]; i.extra = e; },
     async setDue(id, date, reason) {
       const i = find(id);
       slips.push({ po: i.po, code: i.code, from: i.due, to: date, reason: reason || 'No reason given', at: seed.asOf });

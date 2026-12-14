@@ -29,6 +29,8 @@ export interface UItem {
   steps?: Record<string, string>;
   /** date the item was dispatched (iso), when known */
   deliveredOn?: string;
+  /** progress-sheet columns kept by hand, by column name */
+  extra?: Record<string, string>;
 }
 
 import type { AppSettings } from './settings';
@@ -78,6 +80,8 @@ export interface Store {
   markArtwork(itemIds: string[]): Promise<void>;
   setStep(itemId: string, step: string, done: boolean): Promise<void>;
   recordDelivery(rows: { itemId: string; arrived: number }[]): Promise<void>;
+  setRemarks(itemId: string, text: string): Promise<void>;
+  setExtra(itemId: string, col: string, value: string): Promise<void>;
   setDue(itemId: string, date: string, reason: string): Promise<void>;
   sendReminder(who: string, itemIds: string[], draft: Draft, send: boolean): Promise<void>;
   logReply(w: Waiting, date: string, reason: string): Promise<void>;
@@ -89,6 +93,10 @@ export interface Store {
   /** demo only: make vendors reply to a quote request */
   simulateReplies?(po: string): Promise<void>;
 }
+
+/** Progress-sheet columns the owner fills in by hand. They are stored in the app and mirrored to the Google Sheet. */
+export const EXTRA_COLS = ['CDR received', 'Approval sent', 'Approval received', 'PO sent date (cartons)', 'Invoice Qty', 'MRN QTY (pending)', 'Invoice No'] as const;
+export const EXTRA_DATE = new Set<string>(['CDR received', 'Approval sent', 'Approval received', 'PO sent date (cartons)']);
 
 export const REASONS = ['Vendor delay', 'Biodeal artwork late', 'Material shortage', 'Biodeal changed the order', 'Other'];
 export const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });

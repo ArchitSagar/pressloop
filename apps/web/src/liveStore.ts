@@ -68,7 +68,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     async load(): Promise<Snapshot> {
       const qPo = db
         .from('po_items')
-        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(id,po_number,po_date),quotes(vendor_id,rate,superseded_at)')
+        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,sheet_extra,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(id,po_number,po_date),quotes(vendor_id,rate,superseded_at)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(2000);
@@ -96,7 +96,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           usual: r.items.usual_vendor_id ? (byId.get(r.items.usual_vendor_id) ?? null) : null,
           vendorRate: r.vendor_rate == null ? null : Number(r.vendor_rate), stage: r.stage === 'cancelled' ? 'dispatched' : r.stage,
           due: r.expected_delivery ?? add(pd, 10), est: !r.expected_delivery, hold: /HOLD/i.test(r.remarks ?? ''),
-          delivered: r.stage === 'dispatched' || r.stage === 'cancelled', deliveredOn: r.dispatched_on ?? undefined, rem: r.remarks ?? '',
+          delivered: r.stage === 'dispatched' || r.stage === 'cancelled', deliveredOn: r.dispatched_on ?? undefined, rem: r.remarks ?? '', extra: (r.sheet_extra ?? {}) as Record<string, string>,
           quotes: (r.quotes ?? []).filter((q: Row) => !q.superseded_at).map((q: Row) => ({ vendor: byId.get(q.vendor_id) ?? '?', rate: Number(q.rate) })),
         } as UItem;
       });
@@ -252,6 +252,18 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         const { error } = await db.from('po_items').update(patch).eq('id', r.itemId);
         fail(error);
       }
+    },
+    async setRemarks(id, text) {
+      const { error } = await db.from('po_items').update({ remarks: text || null }).eq('id', id);
+      fail(error);
+    },
+    async setExtra(id, col, value) {
+      const { data, error } = await db.from('po_items').select('sheet_extra').eq('id', id).single();
+      fail(error);
+      const next = { ...((data?.sheet_extra ?? {}) as Record<string, string>) };
+      if (value) next[col] = value; else delete next[col];
+      const { error: e2 } = await db.from('po_items').update({ sheet_extra: next }).eq('id', id);
+      fail(e2);
     },
     async setDue(id, date, reason) {
       await setDueRaw(id, date, reason);

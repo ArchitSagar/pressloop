@@ -138,12 +138,11 @@ function JobButtons({ c, j }: { c: Ctx; j: Job }) {
 export function PoPage({ c }: { c: Ctx }) {
   const { m, snap } = c;
   const its = snap.items.filter((i) => i.po === c.poId);
-  if (!its.length) return <><button className="btn link back" onClick={() => c.go('pos')}><ArrowLeft size={16} aria-hidden="true" />All POs</button><div className="card empty">PO not found.</div></>;
+  if (!its.length) return <><div className="card empty">PO not found.</div></>;
   const p = m.poInfo(c.poId!, its);
   const hist = snap.slips.filter((s) => s.po === c.poId);
   return (
     <>
-      <button className="btn link back" onClick={() => c.go('pos')}><ArrowLeft size={16} aria-hidden="true" />All POs</button>
       <div className="row" style={{ marginBottom: 6 }}><h1>{p.id}</h1><PoPill p={p} /></div>
       <p className="sub">Biodeal · received {fmt(p.pd)} · {its.length} items · due {fmt(p.due)}{p.est ? ' (estimated, the PO had no date)' : ' (from PO)'}</p>
       {p.jobs.map((j) => (

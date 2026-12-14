@@ -6,7 +6,7 @@ import { Select } from './controls';
 import { stepsOf, stuckOf } from './tracker';
 import { useTheme } from './theme';
 import { getSettings } from './settings';
-import type { Kind, UItem } from './store';
+import { EXTRA_COLS, type Kind, type UItem } from './store';
 
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -144,6 +144,16 @@ export function Insights({ c }: { c: Ctx }) {
 
 const rate = (n: number) => '₹' + n.toFixed(2);
 
+/** Text or number cell that turns into a field when pressed. Enter or leaving the field saves, Escape cancels. */
+function EditCell({ value, onSave, label, num }: { value: string; onSave: (v: string) => Promise<void>; label: string; num?: boolean }) {
+  const [on, setOn] = useState(false);
+  const [v, setV] = useState(value);
+  if (!on) return <button className="cellbtn" onClick={() => { setV(value); setOn(true); }} aria-label={`Edit ${label}`}>{value || <span className="ph">Add</span>}</button>;
+  const done = (save: boolean) => { setOn(false); if (save && v.trim() !== value) void onSave(v.trim()); };
+  return <input className="cellin" autoFocus aria-label={label} type={num ? 'number' : 'text'} inputMode={num ? 'numeric' : undefined} value={v}
+    onChange={(e) => setV(e.target.value)} onBlur={() => done(true)} onKeyDown={(e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); }} />;
+}
+
 export function SheetPage({ c }: { c: Ctx }) {
   const { snap, m } = c;
   const today = D(snap.today);
@@ -176,7 +186,7 @@ export function SheetPage({ c }: { c: Ctx }) {
           </div>
           {sh?.url
             ? <a className="btn pri" href={sh.url} target="_blank" rel="noreferrer"><ExternalLink size={18} aria-hidden="true" />Open Google Sheet</a>
-            : <button className="btn" disabled title="The link appears after the first sync"><ExternalLink size={18} aria-hidden="true" />Open Google Sheet</button>}
+            : <div style={{ textAlign: 'right' }}><button className="btn" disabled><ExternalLink size={18} aria-hidden="true" />Open Google Sheet</button><p className="mut sm" style={{ maxWidth: 260 }}>Turns on after the updated sync script is pasted into Google and has run once.</p></div>}
         </div>
         <div className="pocards" style={{ marginTop: 12 }}>
           <div><h3>Recent syncs</h3>{sh?.history.length ? <ul className="plain">{sh.history.map((h, n) => <li key={n}><CheckCircle2 size={16} aria-hidden="true" /> {h.at} <span className="mut">· {h.rows} rows</span></li>)}</ul> : <p className="mut">No sync has run yet.</p>}</div>
@@ -190,23 +200,32 @@ export function SheetPage({ c }: { c: Ctx }) {
       <div className="filters" role="group" aria-label="Status">{chip(st, setSt, 'open', 'All open')}{chip(st, setSt, 'late', 'Late')}{chip(st, setSt, 'done', 'Delivered')}
         <Select id="sv" label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
           options={[{ value: 'all', label: 'All vendors' }, ...snap.vendors.map((v) => ({ value: v.key, label: v.name }))]} /></div>
-      <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}. Columns follow your sheet. CDR, approval, invoice and MRN columns live only in the Google Sheet.</p>
+      <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}. Columns follow your sheet. Press a cell marked with a pencil heading to change it. Changes reach the Google Sheet at its next sync, within about 10 minutes.</p>
       {!shown.length ? <div className="card empty">No items match.</div> : (
         <div className="sheetwrap" tabIndex={0} role="region" aria-label="Progress sheet">
           <table className="sheet">
             <thead><tr>
-              <th>PO Number</th><th>PO Date</th><th>New / Repeat</th><th>PIC</th><th>Description</th><th className="num">PO QTY</th><th>PO sent date</th><th className="num">Delay (days)</th>
-              <th className="num">PO RATE</th><th className="num">VENDOR RATE</th><th>Expected delivery</th><th>Delivery date</th><th>Vendor</th><th>Remarks</th>
+              <th>PO Number</th><th>PO Date</th><th>New / Repeat</th><th>PIC</th><th>Description</th><th className="num">PO QTY</th>
+              {EXTRA_COLS.slice(0, 4).map((n) => <th key={n} className="ed">{n}</th>)}
+              <th className="num">Delay (days)</th><th className="num">PO RATE</th><th className="num">VENDOR RATE</th>
+              {EXTRA_COLS.slice(4).map((n) => <th key={n} className="ed">{n}</th>)}
+              <th className="ed">Expected delivery</th><th>Delivery date</th><th>Vendor</th><th className="ed">Remarks</th>
             </tr></thead>
             <tbody>{shown.map(({ i, late, since }) => {
-              const first = stepsOf(i.kind)[0];
-              const sent = first ? i.steps?.[first] : undefined;
+              const ex = (n: string) => i.extra?.[n] ?? '';
+              const dateCell = (n: string) => <td key={n}><button className="cellbtn" onClick={() => c.dlg({ t: 'cell', id: i.id, col: n })} aria-label={`Edit ${n} for ${i.code}`}>{ex(n) ? fmt(ex(n)) : <span className="ph">Add</span>}</button></td>;
+              const textCell = (n: string, num?: boolean) => <td key={n} className={num ? 'num' : ''}><EditCell value={ex(n)} num={num} label={`${n} for ${i.code}`} onSave={(v) => c.run(() => c.store.setExtra(i.id, n, v), `${n} saved.`)} /></td>;
               return (
                 <tr key={i.id} className={late > 0 ? 'rlate' : ''}>
                   <td>{i.po}</td><td>{fmt(i.pd)}</td><td>{i.rep ? 'Repeat' : 'New'}</td><td><b>{i.code}</b></td><td className="desc">{i.desc}</td>
-                  <td className="num">{i.qty.toLocaleString('en-IN')}</td><td>{sent ? fmt(sent) : ''}</td><td className="num">{i.delivered ? '' : since}</td>
+                  <td className="num">{i.qty.toLocaleString('en-IN')}</td>
+                  {EXTRA_COLS.slice(0, 4).map(dateCell)}
+                  <td className="num">{i.delivered ? '' : since}</td>
                   <td className="num">{rate(i.poRate)}</td><td className="num">{i.vendorRate == null ? '' : rate(i.vendorRate)}</td>
-                  <td>{fmt(i.due)}{i.est ? ' (est.)' : ''}</td><td>{i.deliveredOn ? fmt(i.deliveredOn) : ''}</td><td>{m.vname(i.vendor) || ''}</td><td>{i.rem}</td>
+                  {textCell('Invoice Qty', true)}{textCell('MRN QTY (pending)', true)}{textCell('Invoice No')}
+                  <td><button className="cellbtn" onClick={() => c.dlg({ t: 'date', id: i.id })} aria-label={`Change expected delivery for ${i.code}`}>{fmt(i.due)}{i.est ? ' (est.)' : ''}</button></td>
+                  <td>{i.deliveredOn ? fmt(i.deliveredOn) : ''}</td><td>{m.vname(i.vendor) || ''}</td>
+                  <td className="desc"><EditCell value={i.rem} label={`Remarks for ${i.code}`} onSave={(v) => c.run(() => c.store.setRemarks(i.id, v), 'Remarks saved.')} /></td>
                 </tr>
               );
             })}</tbody>
