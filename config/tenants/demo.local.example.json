@@ -1,0 +1,10 @@
+{
+  "ownerEmail": "owner@example.test",
+  "customerEmail": "customer@example.test",
+  "vendorEmails": {
+    "alpha": "vendor+alpha@example.test",
+    "beta": "vendor+beta@example.test",
+    "gamma": "vendor+gamma@example.test",
+    "labelworks": "vendor+labelworks@example.test"
+  }
+}

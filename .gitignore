@@ -8,3 +8,6 @@ dist/
 .wrangler/
 .dev.vars
 __pycache__/
+
+# local-only tenant overrides (real test emails)
+config/tenants/*.local.json
