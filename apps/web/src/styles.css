@@ -348,3 +348,5 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 .deskbar:focus-within{border-color:var(--brand);outline:3px solid var(--focus);outline-offset:1px}
 .gspanel{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:60;background:var(--card);border:1px solid var(--rule);border-radius:12px;box-shadow:0 12px 32px var(--pop);overflow:hidden}
 .gsbox svg,.deskbar svg{flex:none}
+
+a.brand{color:inherit;text-decoration:none}a.brand:hover{opacity:.85}

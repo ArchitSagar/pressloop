@@ -41,7 +41,7 @@ function syncSheet() {
   SYNC_HEAD.forEach(function (h, i) { H[h] = i; });
   var ss = progressBook();
   var sh = ss.getSheetByName('PressLoop') || ss.insertSheet('PressLoop');
-  var rows = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&select=id,sheet_extra,qty,po_rate,vendor_rate,expected_delivery,is_repeat,stage,remarks,dispatched_on,items(code,description,type),purchase_orders(po_number,po_date,created_at),vendors:assigned_vendor_id(name)&limit=3000');
+  var rows = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&select=id,sheet_extra,qty,po_rate,vendor_rate,expected_delivery,is_repeat,stage,remarks,dispatched_on,items(code,description,type),purchase_orders(po_number,po_date,created_at),vendors(name)&limit=3000');
   var steps = {};
   rest('get', '/rest/v1/item_steps?tenant_id=eq.' + c.tenant + '&done_at=not.is.null&select=po_item_id,step,done_at&limit=10000').forEach(function (s) {
     (steps[s.po_item_id] = steps[s.po_item_id] || {})[s.step] = String(s.done_at).slice(0, 10);

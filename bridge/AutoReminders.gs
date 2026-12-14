@@ -47,7 +47,7 @@ function runAutoReminders(force) {
   var cutoff = autoDay(new Date(now.getTime() - grace * 864e5));
 
   var items = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&stage=eq.in_production&expected_delivery=lt.' + cutoff +
-    '&select=id,qty,expected_delivery,remarks,items(code,description),purchase_orders(po_number),vendors:assigned_vendor_id(id,name,email)&limit=3000') || [];
+    '&select=id,qty,expected_delivery,remarks,items(code,description),purchase_orders(po_number),vendors(id,name,email)&limit=3000') || [];
   // When each item was last chased, and when its date last changed.
   var lastChase = {};
   (rest('get', '/rest/v1/audit_log?tenant_id=eq.' + c.tenant + '&action=in.(chase.sent,chase.auto)&select=at,action,detail&order=id.desc&limit=600') || []).forEach(function (r) {

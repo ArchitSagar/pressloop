@@ -131,14 +131,14 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
       <a className="skip" href="#main">Skip to content</a>
       <div className="app">
         <aside className="side">
-          <div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div>
+          <a className="brand" href="#today" aria-label="PressLoop, go to Today" onClick={(e) => { e.preventDefault(); go('today'); }}><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</a>
           <nav className="nav" aria-label="Main">{nav}</nav>
           {/^connected|^synced/i.test(snap.syncText) && <a className="syncchip" href="#settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><span className="dot" />Google Sheet {snap.syncText}</a>}
           <button className="btn sm only-desk themebtn" onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}{theme.resolved === 'dark' ? 'Light mode' : 'Dark mode'}</button>
           {onSignOut && <button className="btn sm only-desk signout" onClick={onSignOut}><LogOut size={16} aria-hidden="true" />Sign out</button>}
         </aside>
         <div>
-          <header className="top"><div className="brand"><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</div><span className="row" style={{ gap: 4 }}><button className="ib" aria-label="Search" onClick={() => setSearching(true)}><SearchIcon size={22} aria-hidden="true" /></button><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
+          <header className="top"><a className="brand" href="#today" aria-label="PressLoop, go to Today" onClick={(e) => { e.preventDefault(); go('today'); }}><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</a><span className="row" style={{ gap: 4 }}><button className="ib" aria-label="Search" onClick={() => setSearching(true)}><SearchIcon size={22} aria-hidden="true" /></button><button className="ib" aria-label={theme.resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => theme.set(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}</button><a className="ib" href="#settings" aria-label="Settings" onClick={(e) => { e.preventDefault(); go('settings'); }}><SettingsIcon size={22} aria-hidden="true" /></a></span></header>
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
             <SearchBar c={c} inputRef={barRef} />
