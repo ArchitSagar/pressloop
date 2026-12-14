@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Select } from './controls';
 import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
+import { rateProgress } from './model';
 import { isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
@@ -11,7 +12,7 @@ import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 const cfg = validateConfig(cfgRaw);
 const BTN_ICON: Record<string, ReactNode> = {
   'Review PO': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
-  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />,
+  'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />, 'Choose vendors now': <AwardI size={18} />,
   'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />, 'Demo: simulate vendor replies': <Mail size={18} />,
 };
 const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
@@ -34,7 +35,7 @@ export function Today({ c }: { c: Ctx }) {
   const todo: { ic: string; e: string; t: string; s: string; b: string; pri: number; run: () => void; primary?: boolean }[] = [];
   poMails.forEach((x) => todo.push({ ic: 'biodeal', e: '✉', t: `New Biodeal PO arrived: ${x.subject}`, s: 'Read from the email PDF. Check it and create the PO.', b: 'Review PO', pri: 3, primary: true, run: () => c.go('inbox') }));
   P.forEach((p) => p.jobs.forEach((j) => {
-    if (j.who === 'you') todo.push({ ic: 'you', e: '✎', t: `${p.id} · ${KN[j.kind]}: ${j.msg}`, s: `${j.open.length} items` + (j.late ? ` · ${j.late} days late` : ''), b: j.act === 'award' ? 'Choose vendors' : 'Open PO', pri: j.act === 'award' ? 2 : j.late ? 1 : 0, primary: j.act === 'award', run: () => j.act === 'award' ? c.dlg({ t: 'award', po: p.id }) : c.go('po', p.id) });
+    if (j.who === 'you') { const rp = j.act === 'award' ? rateProgress(snap, p.id) : null; const wait = !!rp && !rp.ready; todo.push({ ic: 'you', e: '✎', t: wait ? `${p.id} · ${KN[j.kind]}: ${rp!.got} of ${rp!.total} vendors' rates in` : `${p.id} · ${KN[j.kind]}: ${j.msg}`, s: wait ? `${rp!.pending ? `${rp!.pending} reply${rp!.pending === 1 ? '' : 's'} to review in the Inbox. ` : ''}${rp!.waiting.length ? `Waiting on ${rp!.waiting.map((k) => m.vname(k)).join(', ')}. ` : ''}You can choose now without waiting.` : `${j.open.length} items` + (j.late ? ` · ${j.late} days late` : ''), b: j.act === 'award' ? (wait ? 'Choose vendors now' : 'Choose vendors') : 'Open PO', pri: j.act === 'award' && !wait ? 2 : j.late ? 1 : 0, primary: j.act === 'award' && !wait, run: () => j.act === 'award' ? c.dlg({ t: 'award', po: p.id }) : c.go('po', p.id) }); }
   }));
   const byV: Record<string, { pos: Set<string>; w: number; ids: string[] }> = {};
   P.forEach((p) => p.jobs.forEach((j) => {
@@ -119,7 +120,11 @@ function JobButtons({ c, j }: { c: Ctx; j: Job }) {
   if (j.act === 'simrates') out.push(c.store.simulateReplies
     ? B('Demo: simulate vendor replies', () => void c.run(async () => { await c.store.simulateReplies!(j.po); c.go('inbox'); }, '3 vendors replied. Two rates need a check.'), true)
     : B('Check vendor replies', () => c.go('inbox'), true));
-  if (j.act === 'award') out.push(B('Review rates and choose vendors', () => c.dlg({ t: 'award', po: j.po }), true));
+  if (j.act === 'award') {
+    const rp = rateProgress(c.snap, j.po);
+    if (!rp.ready) out.push(<p key="rp" className="mut sm" style={{ flexBasis: '100%', margin: 0 }}>{rp.got} of {rp.total} vendors' rates in{rp.waiting.length ? `. Waiting on ${rp.waiting.map((k) => c.m.vname(k)).join(', ')}` : ''}{rp.pending ? `. ${rp.pending} repl${rp.pending === 1 ? 'y' : 'ies'} to review in the Inbox` : ''}.</p>);
+    out.push(B(rp.ready ? 'Review rates and choose vendors' : 'Choose vendors now', () => c.dlg({ t: 'award', po: j.po }), rp.ready));
+  }
   if (j.act === 'art') out.push(B('Mark artwork received', () => void c.run(() => c.store.markArtwork(j.open.filter((i) => i.artworkMissing).map((i) => i.id)), 'Artwork marked received.'), true));
   if (j.act === 'sendpo') out.push(B(j.kind === 'box' ? 'Send PO to vendors' : 'Send PO to ' + (c.m.vname(j.open[0]?.vendor ?? null) || 'vendor'), () => c.dlg({ t: 'send', po: j.po, kind: j.kind }), true));
   if (j.who === 'biodeal') out.push(B('Draft Gmail reminder', () => c.dlg({ t: 'remind', who: 'biodeal' })));
@@ -275,7 +280,8 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
               : <><span>Looks too high</span> <button className="btn sm" onClick={() => setAllow((s) => new Set(s).add(x.i.id))}>Accept anyway</button></>) : 'OK'}</td>
           </tr>))}</tbody>
       </table></div>
-      <div className="row"><button className="btn pri" disabled={!vendor || !good.length} title={!vendor ? 'Choose the vendor first' : undefined} onClick={() => vendor && void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), 'Rates saved. Now choose the vendors.').then(() => c.dlg({ t: 'award', po: good[0]!.i.po }))}><SaveI size={18} aria-hidden="true" />Save {good.length} rate{good.length === 1 ? '' : 's'}</button>
+      <div className="row"><button className="btn pri" disabled={!vendor || !good.length} title={!vendor ? 'Choose the vendor first' : undefined} onClick={() => { if (!vendor) return; const po = good[0]!.i.po; const pr = rateProgress(c.snap, po, mail.id); const left = pr.waiting.filter((k) => k !== vendor.key); const ready = rows.every((x) => x.rate != null && (!x.bad || allow.has(x.i.id))) && left.length === 0 && pr.pending === 0;
+          void c.run(() => c.store.saveQuotes(good.map((x) => ({ itemId: x.i.id, vendor: vendor.key, rate: x.rate! })), mail.id), ready ? 'Rates saved. All vendors are in. Now choose the vendors.' : `Rates saved. ${pr.total - left.length} of ${pr.total || 1} vendors' rates in${left.length ? '. Still waiting on ' + left.map((k) => c.m.vname(k)).join(', ') : ''}.`).then(() => { if (ready) c.dlg({ t: 'award', po }); }); }}><SaveI size={18} aria-hidden="true" />Save {good.length} rate{good.length === 1 ? '' : 's'}</button>
         {dismiss}</div>
     </div>
   );

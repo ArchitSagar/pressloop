@@ -9,6 +9,17 @@ export const fmt = (s: string | null | undefined) => (s ? `${D(s).getUTCDate()} 
 export const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 export const KN: Record<Kind, string> = { box: 'Cartons', label: 'Labels' };
 
+/** How many of the vendors asked for rates on a PO have answered, and whether every answer has been dealt with. */
+export function rateProgress(snap: Snapshot, po: string, skipMail?: string) {
+  const wanted = snap.items.filter((i) => i.po === po && i.kind === 'box' && i.stage === 'quote_pending' && !i.vendor && !i.rep);
+  const inV = new Set(wanted.flatMap((i) => i.quotes.filter((q) => q.rate).map((q) => q.vendor)));
+  const asked = [...new Set((snap.asked ?? []).filter((a) => a.po === po).map((a) => a.vendor))];
+  const all = asked.length ? asked : [...inV];
+  const pending = snap.inbox.filter((m) => m.kind === 'vendor_reply' && m.id !== skipMail && wanted.some((i) => m.body.includes(i.code))).length;
+  const waiting = all.filter((v) => !inV.has(v));
+  return { total: all.length, got: all.length - waiting.length, waiting, pending, ready: waiting.length === 0 && pending === 0 };
+}
+
 export type Who = 'you' | 'biodeal' | 'vendor' | 'hold' | 'done';
 export type Phase = 'to_quote' | 'quoting' | 'rates_in' | 'running';
 export interface Job {

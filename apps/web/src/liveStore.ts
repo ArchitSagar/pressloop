@@ -62,7 +62,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     async load(): Promise<Snapshot> {
       const qPo = db
         .from('po_items')
-        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(po_number,po_date),quotes(vendor_id,rate,superseded_at)')
+        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(id,po_number,po_date),quotes(vendor_id,rate,superseded_at)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(2000);
@@ -93,6 +93,8 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         } as UItem;
       });
 
+      const poNo = new Map<string, string>();
+      for (const r of data ?? []) poNo.set((r as Row).purchase_orders.id, (r as Row).purchase_orders.po_number);
       const { data: st } = rSt;
       const stepsBy = new Map<string, Record<string, string>>();
       for (const s of st ?? []) { const m = stepsBy.get(s.po_item_id) ?? {}; m[s.step] = String(s.done_at).slice(0, 10); stepsBy.set(s.po_item_id, m); }
@@ -135,6 +137,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           history: syncs.slice(0, 5).map((s) => ({ at: fmtAt(s.at), rows: Number(s.detail?.rows ?? 0) })),
           conflicts: (rSync.data ?? []).filter((s: Row) => s.action === 'sheet.conflict').map((s: Row) => ({ at: fmtAt(s.at), text: String(s.detail?.text ?? 'A change in the sheet needs a look') })) },
         quoteResp,
+        asked: (rQr.data ?? []).map((q) => ({ po: poNo.get(q.po_id) ?? '', vendor: byId.get(q.vendor_id) ?? '' })).filter((a) => a.po && a.vendor),
         account: rUser.data.user?.email ?? '',
         customerName: 'Biodeal',
         usualByCode,

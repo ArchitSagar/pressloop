@@ -52,6 +52,8 @@ export interface Snapshot {
   allVendors?: Vendor[];
   sheet?: SheetInfo;
   quoteResp?: QuoteResp[];
+  /** vendors each PO's quote request was sent to */
+  asked?: { po: string; vendor: string }[];
   account?: string;
   customerName: string;
   /** item code -> usual vendor key, for every item a vendor has printed before */
