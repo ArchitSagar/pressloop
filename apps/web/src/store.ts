@@ -25,6 +25,8 @@ export interface UItem {
   delivered: boolean;
   rem: string;
   quotes: { vendor: string; rate: number | null }[];
+  /** production step name -> date it was done (iso). Missing means not done. */
+  steps?: Record<string, string>;
 }
 
 export interface Vendor { key: string; name: string; kind: Kind; email: string }
@@ -60,6 +62,7 @@ export interface Store {
   award(a: { itemId: string; vendor: string; rate: number | null; decidedBy: string }[]): Promise<void>;
   sendPo(po: string, kind: Kind, itemIds: string[], drafts: Draft[]): Promise<void>;
   markArtwork(itemIds: string[]): Promise<void>;
+  setStep(itemId: string, step: string, done: boolean): Promise<void>;
   recordDelivery(rows: { itemId: string; arrived: number }[]): Promise<void>;
   setDue(itemId: string, date: string, reason: string): Promise<void>;
   sendReminder(who: string, itemIds: string[], draft: Draft, send: boolean): Promise<void>;

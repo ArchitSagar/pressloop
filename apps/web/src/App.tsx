@@ -6,10 +6,11 @@ import { makeModel } from './model';
 import type { Ctx, DlgState, Flt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
+import { Tracker } from './tracker';
 import { Inbox, Insights, POs, PoPage, Settings, Today, Vendors } from './views';
 
-const NAV: [View, string, string][] = [['today', 'Today', '◉'], ['pos', 'POs', '▤'], ['inbox', 'Inbox', '✉'], ['vendors', 'Vendors', '☰'], ['insights', 'Insights', '▥']];
-const VIEWS = ['today', 'pos', 'inbox', 'vendors', 'insights', 'settings'];
+const NAV: [View, string, string][] = [['today', 'Today', '◉'], ['pos', 'POs', '▤'], ['tracker', 'Tracker', '▦'], ['inbox', 'Inbox', '✉'], ['vendors', 'Vendors', '☰'], ['insights', 'Insights', '▥']];
+const VIEWS = ['today', 'pos', 'tracker', 'inbox', 'vendors', 'insights', 'settings'];
 
 function Login() {
   const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
@@ -91,6 +92,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
             {view === 'today' && <Today c={c} />}
             {view === 'pos' && <POs c={c} />}
+            {view === 'tracker' && <Tracker c={c} />}
             {view === 'po' && <PoPage c={c} />}
             {view === 'inbox' && <Inbox c={c} />}
             {view === 'vendors' && <Vendors c={c} />}

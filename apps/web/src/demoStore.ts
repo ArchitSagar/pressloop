@@ -43,6 +43,12 @@ export function createDemoStore(): Store {
     async sendPo(_po, _k, ids) {
       ids.forEach((id) => (find(id).stage = 'in_production'));
     },
+    async setStep(id, step, done) {
+      const i = find(id);
+      const s = { ...(i.steps ?? {}) };
+      if (done) s[step] = seed.asOf; else delete s[step];
+      i.steps = s;
+    },
     async markArtwork(ids) {
       ids.forEach((id) => (find(id).artworkMissing = false));
     },

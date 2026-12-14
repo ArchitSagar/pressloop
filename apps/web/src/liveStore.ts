@@ -77,6 +77,11 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         } as UItem;
       });
 
+      const { data: st } = await db.from('item_steps').select('po_item_id,step,done_at').not('done_at', 'is', null).limit(10000);
+      const stepsBy = new Map<string, Record<string, string>>();
+      for (const s of st ?? []) { const m = stepsBy.get(s.po_item_id) ?? {}; m[s.step] = String(s.done_at).slice(0, 10); stepsBy.set(s.po_item_id, m); }
+      for (const it of items) it.steps = stepsBy.get(it.id) ?? {};
+
       const { data: au } = await db.from('audit_log').select('id,action,detail,at').in('action', ['chase.sent', 'chase.replied']).order('id', { ascending: false }).limit(300);
       const replied = new Set((au ?? []).filter((a: Row) => a.action === 'chase.replied').map((a: Row) => String(a.detail?.ref)));
       const waiting = (au ?? []).filter((a: Row) => a.action === 'chase.sent' && !replied.has(String(a.id)))
@@ -171,6 +176,12 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const { error } = await db.from('po_items').update({ stage: 'in_production' }).in('id', ids);
       fail(error);
       await audit('po.sent', 'po_items', null, { po, kind, items: ids.length });
+    },
+    async setStep(itemId, step, done) {
+      const { error } = await db.from('item_steps').upsert(
+        { tenant_id: tenantId, po_item_id: itemId, step, done_at: done ? new Date().toISOString() : null, done_by: 'owner' },
+        { onConflict: 'tenant_id,po_item_id,step' });
+      fail(error);
     },
     async markArtwork(ids) {
       const { data } = await db.from('po_items').select('item_id').in('id', ids);

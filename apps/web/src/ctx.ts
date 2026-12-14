@@ -1,7 +1,7 @@
 import type { Model } from './model';
 import type { Kind, Snapshot, Store, Waiting } from './store';
 
-export type View = 'today' | 'pos' | 'po' | 'inbox' | 'vendors' | 'insights' | 'settings';
+export type View = 'today' | 'pos' | 'tracker' | 'po' | 'inbox' | 'vendors' | 'insights' | 'settings';
 export type DlgState =
   | { t: 'remind'; who: string; po?: string }
   | { t: 'date'; id: string }
