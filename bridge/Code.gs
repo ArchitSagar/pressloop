@@ -1,0 +1,89 @@
+/**
+ * PressLoop Gmail bridge. Runs inside the owner's Google account (Apps Script).
+ * - sendApproved(): sends emails the owner approved in the app, from this Gmail.
+ * - pullInbox(): saves customer PO PDFs and vendor replies for the app to read.
+ * Secrets live in Script Properties, never in this file.
+ */
+var PROP = PropertiesService.getScriptProperties();
+var CFG = function () {
+  return {
+    url: PROP.getProperty('SUPABASE_URL'),
+    key: PROP.getProperty('SUPABASE_SERVICE_KEY'),
+    tenant: PROP.getProperty('TENANT_ID'),
+    customers: (PROP.getProperty('CUSTOMER_EMAILS') || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(String),
+    bucket: 'pressloop',
+  };
+};
+
+function rest(method, path, body, extra) {
+  var c = CFG();
+  var res = UrlFetchApp.fetch(c.url + path, {
+    method: method,
+    contentType: 'application/json',
+    headers: Object.assign({ apikey: c.key, Authorization: 'Bearer ' + c.key }, extra || {}),
+    payload: body === undefined ? undefined : JSON.stringify(body),
+    muteHttpExceptions: true,
+  });
+  var code = res.getResponseCode();
+  if (code >= 300) throw new Error(method + ' ' + path + ' -> ' + code + ' ' + res.getContentText().slice(0, 300));
+  var t = res.getContentText();
+  return t ? JSON.parse(t) : null;
+}
+
+function sendApproved() {
+  var c = CFG();
+  var rows = rest('get', '/rest/v1/email_outbox?status=eq.approved&tenant_id=eq.' + c.tenant + '&select=id,to_email,subject,body_html&limit=20');
+  rows.forEach(function (r) {
+    try {
+      var plain = r.body_html.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
+      GmailApp.sendEmail(r.to_email, r.subject, plain, { htmlBody: r.body_html });
+      rest('patch', '/rest/v1/email_outbox?id=eq.' + r.id, { status: 'sent', sent_at: new Date().toISOString() });
+    } catch (e) {
+      rest('patch', '/rest/v1/email_outbox?id=eq.' + r.id, { status: 'failed', error: String(e).slice(0, 300) });
+    }
+  });
+}
+
+function trimQuoted(text) {
+  var cut = text.search(/\n\s*On .{5,120}wrote:|\n\s*-{2,}\s*Original Message|\n\s*>/i);
+  return (cut >= 0 ? text.slice(0, cut) : text).trim();
+}
+
+function pullInbox() {
+  var c = CFG();
+  var vendors = rest('get', '/rest/v1/vendors?tenant_id=eq.' + c.tenant + '&select=email');
+  var vendorEmails = vendors.map(function (v) { return (v.email || '').toLowerCase(); }).filter(String);
+  var label = GmailApp.getUserLabelByName('pressloop-done') || GmailApp.createLabel('pressloop-done');
+  GmailApp.search('in:inbox newer_than:3d -label:pressloop-done').forEach(function (th) {
+    th.getMessages().forEach(function (m) {
+      var from = (m.getFrom().match(/<([^>]+)>/) || [null, m.getFrom()])[1].toLowerCase();
+      var base = { tenant_id: c.tenant, gmail_message_id: m.getId(), thread_id: th.getId(), from_email: from, subject: m.getSubject(), received_at: m.getDate().toISOString() };
+      var row = null;
+      var isCustomer = c.customers.indexOf(from) >= 0;
+      var isVendor = vendorEmails.some(function (e) { return from.indexOf(e.replace(/\+[^@]*@/, '@')) >= 0 || from === e; });
+      if (isCustomer) {
+        var pdfs = m.getAttachments().filter(function (a) { return /pdf/i.test(a.getContentType()); });
+        var paths = pdfs.map(function (a, i) {
+          var path = c.tenant + '/inbox/' + m.getId() + '-' + i + '.pdf';
+          UrlFetchApp.fetch(c.url + '/storage/v1/object/' + c.bucket + '/' + path, {
+            method: 'post', contentType: 'application/pdf', payload: a.getBytes(),
+            headers: { apikey: c.key, Authorization: 'Bearer ' + c.key, 'x-upsert': 'true' },
+          });
+          return path;
+        });
+        row = Object.assign(base, { kind: paths.length ? 'po' : 'artwork', attachment_paths: paths, body: trimQuoted(m.getPlainBody()).slice(0, 4000) });
+      } else if (isVendor) {
+        row = Object.assign(base, { kind: 'vendor_reply', body: trimQuoted(m.getPlainBody()).slice(0, 8000) });
+      }
+      if (row) rest('post', '/rest/v1/email_inbox', row, { Prefer: 'resolution=ignore-duplicates' });
+    });
+    th.addLabel(label);
+  });
+}
+
+/** Run once from the editor: sets 5-minute triggers. */
+function install() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('sendApproved').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('pullInbox').timeBased().everyMinutes(5).create();
+}
