@@ -197,7 +197,20 @@ PO_NEW = {
         item("LAB5104", "PRT. SL STICKER LABEL ZINCOVIT (70X30) MM", 4000, 0.3),
     ],
 }
-ALL_POS = [PO_MIXED, PO_CARTON, PO_LABEL, PO_LATE, PO_WRAP, PO_NEW]
+PO_SECOND = {
+    "no": "BTPO260007", "date": "15-Dec 2026", "delivery": "27-Dec-26",
+    "items": [
+        item("PIC8101", "PRT. CARTON AZITHRAL 500 TABLET (L112xW38xH64) MM", 9000, 1.6),
+        item("PIC8104", "PRT. CARTON MONTEKAST LC (L70xW26xH90) MM", 6000, 1.7),
+        item("PIC8201", "PRT. CARTON RABESEC 20 TABLET (L72xW28xH60) MM", 7000, 1.5),
+        item("PIC8202", "PRT. INNER CARTON LIVOZEN 10 (L90xW30xH48) MM", 10000, 1.35),
+        item("FPIC3302", "PRT. CARTON NEUROVIT SYRUP 100 ML (L48xW48xH120) MM", 3500, 2.8),
+        item("LAB5101", "PRT. SL STICKER LABEL AZITHRAL (60X25) MM", 9000, 0.3),
+        item("LAB5201", "PRT. SL STICKER LABEL RABESEC (55X22) MM", 7000, 0.28),
+        item("LAB5202", "PRT. SL STICKER LABEL NEUROVIT (65X28) MM", 3500, 0.3),
+    ],
+}
+ALL_POS = [PO_MIXED, PO_CARTON, PO_LABEL, PO_LATE, PO_WRAP, PO_NEW, PO_SECOND]
 
 
 # ---- vendor replies --------------------------------------------------------
