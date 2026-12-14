@@ -59,14 +59,20 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
   return {
     mode: 'live',
     async load(): Promise<Snapshot> {
-      const vs = await vendorRows();
-      const byId = new Map(vs.map((v) => [v.id as string, v.key as string]));
-      const { data, error } = await db
+      const qPo = db
         .from('po_items')
         .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,remarks,items(code,description,type,artwork_status,usual_vendor_id),purchase_orders(po_number,po_date),quotes(vendor_id,rate,superseded_at)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(2000);
+      const qSt = db.from('item_steps').select('po_item_id,step,done_at').not('done_at', 'is', null).limit(10000);
+      const qAu = db.from('audit_log').select('id,action,detail,at').in('action', ['chase.sent', 'chase.replied']).order('id', { ascending: false }).limit(300);
+      const qDc = db.from('delivery_changes').select('old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
+      const qIb = db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
+      const qUs = db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
+      const [vs, rPo, rSt, rAu, rDc, rIb, rUs] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs]);
+      const byId = new Map(vs.map((v) => [v.id as string, v.key as string]));
+      const { data, error } = rPo;
       fail(error);
       const items: UItem[] = (data ?? []).map((r: Row) => {
         const pd: string = r.purchase_orders.po_date ?? todayIso();
@@ -82,21 +88,21 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         } as UItem;
       });
 
-      const { data: st } = await db.from('item_steps').select('po_item_id,step,done_at').not('done_at', 'is', null).limit(10000);
+      const { data: st } = rSt;
       const stepsBy = new Map<string, Record<string, string>>();
       for (const s of st ?? []) { const m = stepsBy.get(s.po_item_id) ?? {}; m[s.step] = String(s.done_at).slice(0, 10); stepsBy.set(s.po_item_id, m); }
       for (const it of items) it.steps = stepsBy.get(it.id) ?? {};
 
-      const { data: au } = await db.from('audit_log').select('id,action,detail,at').in('action', ['chase.sent', 'chase.replied']).order('id', { ascending: false }).limit(300);
+      const { data: au } = rAu;
       const replied = new Set((au ?? []).filter((a: Row) => a.action === 'chase.replied').map((a: Row) => String(a.detail?.ref)));
       const waiting = (au ?? []).filter((a: Row) => a.action === 'chase.sent' && !replied.has(String(a.id)))
         .map((a: Row) => ({ id: String(a.id), who: a.detail?.who ?? '', at: new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), ids: a.detail?.ids ?? [] }));
 
-      const { data: dc } = await db.from('delivery_changes').select('old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
+      const { data: dc } = rDc;
       const slips = (dc ?? []).map((d: Row) => ({ po: d.po_items?.purchase_orders?.po_number ?? '', code: d.po_items?.items?.code ?? '', from: d.old_date ?? d.new_date, to: d.new_date, reason: d.reason ?? 'No reason given', at: String(d.changed_at).slice(0, 10) }));
 
-      const { data: ib } = await db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
-      const { data: us } = await db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
+      const { data: ib } = rIb;
+      const { data: us } = rUs;
       const usualByCode = Object.fromEntries((us ?? []).map((r: Row) => [r.code, byId.get(r.usual_vendor_id) ?? '']).filter((x) => x[1]));
       return {
         today: todayIso(),
