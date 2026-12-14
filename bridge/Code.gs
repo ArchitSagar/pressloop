@@ -53,9 +53,16 @@ function pullInbox() {
   var c = CFG();
   var vendors = rest('get', '/rest/v1/vendors?tenant_id=eq.' + c.tenant + '&select=email');
   var vendorEmails = vendors.map(function (v) { return (v.email || '').toLowerCase(); }).filter(String);
-  var label = GmailApp.getUserLabelByName('pressloop-done') || GmailApp.createLabel('pressloop-done');
-  GmailApp.search('in:inbox newer_than:3d -label:pressloop-done').forEach(function (th) {
+  // Messages already saved in the last few days, so each mail is read once even if a thread gets new replies.
+  var since = new Date(Date.now() - 4 * 864e5).toISOString();
+  var known = {};
+  rest('get', '/rest/v1/email_inbox?tenant_id=eq.' + c.tenant + '&received_at=gte.' + since + '&select=gmail_message_id&limit=2000')
+    .forEach(function (r) { known[r.gmail_message_id] = true; });
+  // in:anywhere includes Spam, because a first mail from a new sender often lands there. Trash is skipped.
+  GmailApp.search('in:anywhere -in:trash -in:drafts newer_than:3d').forEach(function (th) {
+    var matched = false;
     th.getMessages().forEach(function (m) {
+      if (known[m.getId()]) return;
       var from = (m.getFrom().match(/<([^>]+)>/) || [null, m.getFrom()])[1].toLowerCase();
       var base = { tenant_id: c.tenant, gmail_message_id: m.getId(), thread_id: th.getId(), from_email: from, subject: m.getSubject(), received_at: m.getDate().toISOString() };
       var row = null;
@@ -75,9 +82,10 @@ function pullInbox() {
       } else if (isVendor) {
         row = Object.assign(base, { kind: 'vendor_reply', body: trimQuoted(m.getPlainBody()).slice(0, 8000) });
       }
-      if (row) rest('post', '/rest/v1/email_inbox', row, { Prefer: 'resolution=ignore-duplicates' });
+      if (row) { rest('post', '/rest/v1/email_inbox', row, { Prefer: 'resolution=ignore-duplicates' }); matched = true; }
     });
-    th.addLabel(label);
+    // A real customer or vendor mail found in Spam is rescued to the Inbox so it is not missed there either.
+    if (matched && th.isInSpam()) th.moveToInbox();
   });
 }
 
@@ -86,4 +94,5 @@ function install() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('sendApproved').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('pullInbox').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('syncSheet').timeBased().everyMinutes(10).create();
 }

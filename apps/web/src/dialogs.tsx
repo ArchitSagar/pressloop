@@ -4,14 +4,14 @@ import cfgRaw from '../../../config/tenants/demo.json';
 import { validateConfig } from '@pressloop/core';
 import type { Ctx, DlgState } from './ctx';
 import { fmt, inr, add } from './model';
-import { Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
+import { X as XIcon, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
 import { Choice, DatePick, Select } from './controls';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
 import { REASONS, type Draft, type Kind, type UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
 const SIGN = 'Thanks,\nArjun Print and Pack';
-const Cancel = ({ c }: { c: Ctx }) => <button className="btn" onClick={() => c.dlg(null)}>Cancel</button>;
+const Cancel = ({ c }: { c: Ctx }) => <button className="btn" onClick={() => c.dlg(null)}><XIcon size={18} aria-hidden="true" />Cancel</button>;
 const REASON_OPTS = [{ value: '', label: 'No reason' }, ...REASONS.map((x) => ({ value: x, label: x }))];
 
 function MailBlock({ k, head, to, setTo, subj, setSubj, intro, setIntro, cols, rows, outro }: {

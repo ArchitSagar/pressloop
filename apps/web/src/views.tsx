@@ -301,7 +301,7 @@ export function Settings({ c }: { c: Ctx }) {
     <>
       <h1>Settings</h1><p className="sub">Connections and sync.</p>
       <div className="pocards">
-        {sheetOn && <section className="card"><h2>Google Sheet</h2><p className="mut">Sync is {c.snap.syncText}.</p></section>}
+        {sheetOn && <section className="card"><h2>Google Sheet</h2><p className="mut">Last {c.snap.syncText}. The sheet updates every 10 minutes.</p></section>}
         <section className="card"><h2>Gmail</h2><p className="mut">Emails you approve here are sent from your own Gmail by the bridge script. Reminders and quote requests are not sent until you press Send.</p></section>
       </div>
       {sheetOn && <section style={{ marginTop: 20 }}><h2>Needs a look</h2><p className="mut">Changes made in the sheet that differ from the app.</p><div className="card empty">Nothing to review.</div></section>}

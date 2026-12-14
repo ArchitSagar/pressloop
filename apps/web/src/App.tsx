@@ -7,7 +7,7 @@ import type { Ctx, DlgState, Flt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
-import { BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Settings as SettingsIcon, ShieldCheck, Truck, TriangleAlert, Workflow } from 'lucide-react';
+import { LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Settings as SettingsIcon, ShieldCheck, Truck, TriangleAlert, Workflow } from 'lucide-react';
 import { Inbox, Insights, POs, PoPage, Settings, Today, Vendors } from './views';
 
 const NAV: [View, string, ReactNode][] = [
@@ -55,7 +55,7 @@ function Login() {
           <div className="inp"><Lock size={18} aria-hidden="true" /><input id="pw" type={show ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" placeholder="Your password" required />
             <button type="button" className="ib" aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} onClick={() => setShow(!show)}>{show ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button></div>
           {msg && <p className={ok ? 'okmsg' : 'errtxt'} role="alert">{!ok && <TriangleAlert size={16} aria-hidden="true" />}{msg}</p>}
-          <button className="btn pri wide" type="submit" disabled={busy || !email || !pw}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <button className="btn pri wide" type="submit" disabled={busy || !email || !pw}><LogIn size={18} aria-hidden="true" />{busy ? 'Signing in…' : 'Sign in'}</button>
           <div className="or"><span>or</span></div>
           <button type="button" className="btn wide" onClick={magic} disabled={busy}><Mail size={18} aria-hidden="true" />Email me a sign-in link</button>
         </form>
@@ -86,7 +86,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { setBusy((n) => n + 1); try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } finally { setBusy((n) => n - 1); } }, [reload, say]);
 
   const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
-  if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}>Sign out</button>}</div></div>;
+  if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</div></div>;
   if (!snap || !m) return <div className="login"><p className="mut">Loading…</p></div>;
 
   const c: Ctx = { snap, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId };
@@ -152,7 +152,7 @@ export function App() {
   if (liveConfigured && !demoForced) {
     if (session === undefined) return <div className="login"><p className="mut">Loading…</p></div>;
     if (!session) return <Login />;
-    if (err) return <div className="login"><div className="card"><h2>Cannot open your business</h2><p className="errtxt">{err}</p><button className="btn" onClick={() => void supabase!.auth.signOut()}>Sign out</button></div></div>;
+    if (err) return <div className="login"><div className="card"><h2>Cannot open your business</h2><p className="errtxt">{err}</p><button className="btn" onClick={() => void supabase!.auth.signOut()}><LogOut size={18} aria-hidden="true" />Sign out</button></div></div>;
   }
   if (!store) return <div className="login"><p className="mut">Loading…</p></div>;
   return <Shell store={store} onSignOut={session ? () => void supabase!.auth.signOut() : undefined} />;

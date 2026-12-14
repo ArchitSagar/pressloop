@@ -70,7 +70,8 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const qDc = db.from('delivery_changes').select('old_date,new_date,reason,changed_at,po_items(items(code),purchase_orders(po_number))').order('changed_at', { ascending: false }).limit(300);
       const qIb = db.from('email_inbox').select('id,kind,from_email,subject,body,attachment_paths,received_at').is('processed_at', null).in('kind', ['po', 'vendor_reply']).order('received_at', { ascending: false }).limit(50);
       const qUs = db.from('items').select('code,usual_vendor_id').not('usual_vendor_id', 'is', null).limit(5000);
-      const [vs, rPo, rSt, rAu, rDc, rIb, rUs] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs]);
+      const qSync = db.from('audit_log').select('at').eq('action', 'sheet.synced').order('id', { ascending: false }).limit(1);
+      const [vs, rPo, rSt, rAu, rDc, rIb, rUs, rSync] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync]);
       const byId = new Map(vs.map((v) => [v.id as string, v.key as string]));
       const { data, error } = rPo;
       fail(error);
@@ -109,7 +110,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         vendors: vs.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '' })),
         items, waiting, slips,
         inbox: (ib ?? []).map((m: Row) => ({ id: m.id, kind: m.kind, from: m.from_email ?? '', subject: m.subject ?? '', body: m.body ?? '', path: (m.attachment_paths ?? [])[0] ?? null, receivedAt: m.received_at })),
-        syncText: 'not connected yet',
+        syncText: rSync.data?.[0]?.at ? 'synced ' + new Date(rSync.data[0].at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not connected yet',
         customerName: 'Biodeal',
         usualByCode,
       };
