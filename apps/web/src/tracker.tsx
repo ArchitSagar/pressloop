@@ -57,7 +57,13 @@ export function Tracker({ c }: { c: Ctx }) {
   const chip = <T extends string>(cur: T, set: (v: T) => void, v: T, t: string) => (
     <button key={v} className="chip" aria-pressed={cur === v} onClick={() => set(v)}>{t}</button>
   );
-  const toggle = (i: UItem, step: string, done: boolean) => void c.run(() => c.store.setStep(i.id, step, done));
+  // Show the tick at once; the saved state replaces it when the reload finishes.
+  const [pend, setPend] = useState<Record<string, boolean>>({});
+  const toggle = (i: UItem, step: string, done: boolean) => {
+    const k = `${i.id}|${step}`;
+    setPend((p) => ({ ...p, [k]: done }));
+    void c.run(() => c.store.setStep(i.id, step, done)).finally(() => setPend((p) => { const n = { ...p }; delete n[k]; return n; }));
+  };
 
   return (
     <>
@@ -76,7 +82,7 @@ export function Tracker({ c }: { c: Ctx }) {
       </div>
       <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}{shown.some((r) => r.late > 0) ? ` · ${shown.filter((r) => r.late > 0).length} late` : ''}</p>
       {!shown.length && <div className="card empty">No items match. Clear the search or pick another filter.</div>}
-      {mode === 'prod' && <div className="tk">{shown.map((r) => <TrackCard key={r.i.id} r={r} c={c} onToggle={toggle} />)}</div>}
+      {mode === 'prod' && <div className="tk">{shown.map((r) => <TrackCard key={r.i.id} r={r} c={c} pend={pend} onToggle={toggle} />)}</div>}
       {mode === 'sheet' && shown.length > 0 && (
         <div className="sheetwrap" tabIndex={0} role="region" aria-label="Sheet of all items">
           <table className="sheet">
@@ -105,7 +111,7 @@ export function Tracker({ c }: { c: Ctx }) {
   );
 }
 
-function TrackCard({ r, c, onToggle }: { r: Row; c: Ctx; onToggle: (i: UItem, s: string, d: boolean) => void }) {
+function TrackCard({ r, c, pend, onToggle }: { r: Row; c: Ctx; pend: Record<string, boolean>; onToggle: (i: UItem, s: string, d: boolean) => void }) {
   const { i } = r;
   const steps = i.steps ?? {};
   const canTick = i.stage === 'in_production' && !i.delivered;
@@ -124,15 +130,19 @@ function TrackCard({ r, c, onToggle }: { r: Row; c: Ctx; onToggle: (i: UItem, s:
       </div>
       <p className="stuck"><b>{r.stuck}</b>{!i.delivered && r.days > 0 ? <span className="mut"> · {r.days} day{r.days === 1 ? '' : 's'} since {Object.keys(steps).length ? 'last step' : 'PO date'}</span> : null}{i.vendor ? <span className="mut"> · {c.m.vname(i.vendor)}</span> : null}</p>
       <ol className="tksteps" aria-label={`Production steps for ${i.code}`}>
-        {list.map((s) => (
+        {list.map((s) => {
+          const k = `${i.id}|${s}`;
+          const on = k in pend ? pend[k]! : !!steps[s];
+          return (
           <li key={s}>
-            <label className={`tkstep ${steps[s] ? 'on' : ''} ${canTick ? '' : 'off'}`}>
-              <input type="checkbox" checked={!!steps[s]} disabled={!canTick} onChange={(e) => onToggle(i, s, e.target.checked)} />
+            <label className={`tkstep ${on ? 'on' : ''} ${canTick ? '' : 'off'}`}>
+              <input type="checkbox" checked={on} disabled={!canTick} onChange={(e) => onToggle(i, s, e.target.checked)} />
               <span className="tkname">{s}</span>
-              <span className="tkdate">{steps[s] ? fmt(steps[s]) : ''}</span>
+              <span className="tkdate">{steps[s] ? fmt(steps[s]) : on ? 'Saving…' : ''}</span>
             </label>
           </li>
-        ))}
+          );
+        })}
       </ol>
       {!canTick && !i.delivered && <small className="mut">Steps open once the PO has been sent to the vendor.</small>}
     </article>
