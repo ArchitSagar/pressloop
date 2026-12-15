@@ -24,6 +24,9 @@ const NAV: [View, string, ReactNode][] = [
 ];
 const VIEWS = ['today', 'pos', 'tracker', 'sheet', 'inbox', 'vendors', 'insights', 'settings'];
 
+/** Email-link and 6-digit-code sign-in are built but switched off: they need SMTP. Set to true to bring them back. */
+const EMAIL_LINK_LOGIN = false;
+
 function Login() {
   const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [ok, setOk] = useState(false), [busy, setBusy] = useState(false), [show, setShow] = useState(false), [sent, setSent] = useState(false), [code, setCode] = useState('');
   const submit = async (e: React.FormEvent) => {
@@ -76,10 +79,12 @@ function Login() {
             <button type="button" className="ib" aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} onClick={() => setShow(!show)}>{show ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button></div>
           {msg && <p className={ok ? 'okmsg' : 'errtxt'} role="alert">{!ok && <TriangleAlert size={16} aria-hidden="true" />}{msg}</p>}
           <button className="btn pri wide" type="submit" disabled={busy || !email || !pw}><LogIn size={18} aria-hidden="true" />{busy ? 'Signing in…' : 'Sign in'}</button>
-          <div className="or"><span>or</span></div>
-          <button type="button" className="btn wide" onClick={magic} disabled={busy}><Mail size={18} aria-hidden="true" />Email me a sign-in link</button>
+          {EMAIL_LINK_LOGIN && <>
+            <div className="or"><span>or</span></div>
+            <button type="button" className="btn wide" onClick={magic} disabled={busy}><Mail size={18} aria-hidden="true" />Email me a sign-in link</button>
+          </>}
         </form>
-        {sent && (
+        {EMAIL_LINK_LOGIN && sent && (
           <form onSubmit={verify} aria-labelledby="ct" className="codeform">
             <h3 id="ct">Sign in with the code</h3>
             <label htmlFor="code">6-digit code from the email</label>
