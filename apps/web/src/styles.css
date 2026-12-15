@@ -28,6 +28,8 @@
   --ok:#2b6942;--ok-soft:#e3eee5;
   --info:#46505e;--info-soft:#e9eaed;
   --focus:#155e57;
+  /* selected chips are ink on paper; hovering one only shifts the ink a step, the text never changes */
+  --sel-h:#3a3d44;
   --sh-1:0 1px 2px rgb(40 32 16 / .06);
   --sh-2:0 1px 2px rgb(40 32 16 / .06),0 6px 16px -8px rgb(40 32 16 / .18);
   --sh-pop:0 2px 6px rgb(40 32 16 / .08),0 18px 40px -12px rgb(40 32 16 / .28);
@@ -50,6 +52,7 @@
   --ok:#7cc997;--ok-soft:#16291d;
   --info:#b7bcc5;--info-soft:#24282e;
   --focus:#88d6cb;
+  --sel-h:#c9c7c1;
   --sh-1:0 1px 0 rgb(255 255 255 / .03);
   --sh-2:0 1px 0 rgb(255 255 255 / .04),0 8px 20px -10px rgb(0 0 0 / .6);
   --sh-pop:0 1px 0 rgb(255 255 255 / .05),0 18px 44px -12px rgb(0 0 0 / .7);
@@ -164,6 +167,10 @@ textarea{min-height:170px;font-family:var(--mono);font-size:var(--t-sm)}
 .seg button{flex:1 1 0;min-width:0;border:0;border-radius:7px;background:none;color:var(--ink2);min-height:38px;padding:6px 14px;font-weight:600;cursor:pointer;display:inline-flex;gap:8px;align-items:center;justify-content:center;transition:background-color var(--d-hover) var(--ease-hover),color var(--d-hover) var(--ease-hover),transform var(--d-press) var(--ease-out)}
 .seg button:active{transform:scale(.97)}
 .seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:var(--sh-2)}
+:root[data-theme=dark] .seg button[aria-pressed=true]{background:var(--sunk2);box-shadow:inset 0 0 0 1px var(--rule2)}
+.seg button{white-space:nowrap}
+.seg button svg{flex:none}
+.seg.full{width:100%}
 .sw{flex:none;width:48px;height:28px;border-radius:99px;border:0;background:var(--rule2);position:relative;cursor:pointer;padding:0;transition:background-color var(--d-move) var(--ease-hover)}
 .sw span{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform var(--d-move) var(--ease-in-out);box-shadow:0 1px 3px #0003}
 .sw.on{background:var(--accent)}.sw.on span{transform:translateX(20px)}
@@ -186,7 +193,7 @@ kbd{margin-left:auto;font:var(--t-xs) var(--font);border:1px solid var(--rule);b
 .flag{font-weight:650}
 .tag{display:inline-block;font-size:var(--t-xs);font-weight:600;background:var(--sunk);color:var(--ink2);border-radius:6px;padding:2px 8px;margin-left:6px}
 .tag.warn{background:var(--soon-soft);color:var(--soon)}
-.tags{display:flex;flex-wrap:wrap;gap:6px}.tags .tag{margin:0}
+.tags{display:flex;flex-wrap:wrap;gap:6px}.tags .tag{margin:0;max-width:100%;overflow-wrap:anywhere}
 .note{background:var(--soon-soft);color:var(--ink);border-radius:8px;padding:8px 12px;font-size:var(--t-md)}
 .empty{color:var(--ink2);padding:var(--s4) 0}
 .card.empty{text-align:center;padding:28px 12px}
@@ -210,22 +217,40 @@ div.pocards:has(>section.card){column-gap:var(--s6)}
 
 /* KPI strip: hairline grid, no boxes */
 .kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--rule);border-block:1px solid var(--rule);margin:0 0 var(--s6)}
-.kpi{background:var(--bg);border:0;padding:14px 16px 12px;text-align:left;cursor:pointer;min-height:44px;color:var(--ink);transition:background-color var(--d-hover) var(--ease-hover)}
-.kpi:active b{transform:scale(.97)}
-.kpi b{display:block;font-size:var(--t-xl);font-weight:700;line-height:1.1;letter-spacing:-.01em;transition:transform var(--d-press) var(--ease-out);transform-origin:left}
-.kpi span{color:var(--ink2);font-size:var(--t-sm)}
-.kpi.bad b{color:var(--late)}.kpi.warn b{color:var(--soon)}
+/* Each cell is a button that opens the list behind the number. A count above zero gets a faint tint in its tone;
+   zero stays plain. The chevron says "this opens something" and nudges 2px on hover. */
+.kpi{--tone:var(--accent);--tone-soft:var(--accent-soft);position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;background:var(--bg);border:0;padding:14px 12px 12px 16px;text-align:left;cursor:pointer;min-height:64px;color:var(--ink);font:inherit;
+  transition:background-color var(--d-hover) var(--ease-hover)}
+.kpi.k-late{--tone:var(--late);--tone-soft:var(--late-soft)}
+.kpi.k-soon{--tone:var(--soon);--tone-soft:var(--soon-soft)}
+.kpi.has{background:color-mix(in srgb,var(--tone-soft) 55%,var(--bg))}
+.kpi-in{display:flex;flex-direction:column;gap:2px;min-width:0;transition:transform var(--d-press) var(--ease-out);transform-origin:left center}
+.kpi:active .kpi-in{transform:scale(.97)}
+.kpi-n{display:block;font-size:var(--t-xl);font-weight:700;line-height:1.1;letter-spacing:-.01em}
+.kpi.has .kpi-n{color:var(--tone)}
+.kpi.k-neutral.has .kpi-n{color:var(--ink)}
+.kpi.zero .kpi-n{color:var(--ink2);font-weight:600}
+.kpi-l{color:var(--ink2);font-size:var(--t-sm);line-height:1.3}
+.kpi.has .kpi-l{color:var(--ink)}
+.kpi-go{flex:none;margin-top:3px;color:var(--ink2);transition:transform var(--d-hover) var(--ease-hover)}
+.kpi:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:0;z-index:1}
 
 /* PO card */
 .pocard{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r-lg);padding:14px 16px;text-align:left;cursor:pointer;display:flex;flex-direction:column;align-items:stretch;width:100%;color:var(--ink);box-shadow:var(--sh-1);position:relative;
   transition:border-color var(--d-hover) var(--ease-hover),transform var(--d-press) var(--ease-out)}
 .pocard::after{content:"";position:absolute;inset:-1px;border-radius:inherit;box-shadow:var(--sh-2);opacity:0;pointer-events:none;transition:opacity var(--d-hover) var(--ease-hover)}
 .pocard:active{transform:scale(.97)}
+.pocard>span{display:block}
 .pocard .h{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:2px}
 .pocard .h b{font-size:var(--t-lg);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .pocard .mut{font-size:var(--t-sm)}
-.job{margin-top:12px}
-.job .jt{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-sm);margin-bottom:6px}
+.job{display:block;margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}
+.job .jt{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:var(--t-sm);margin-bottom:6px;min-width:0}
+.job .jt b{flex:none;white-space:nowrap}
+.jnow{display:inline-flex;align-items:center;gap:4px;min-width:0;font-weight:600;color:var(--ink);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jnow svg{flex:none;align-self:center}
+.jnow.stuck{color:var(--late)}
+.jmsg{display:block;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .steps{list-style:none;margin:0;padding:0;display:flex;gap:3px}
 .steps li{flex:1 1 0;min-width:0;font-size:var(--t-xs);color:var(--ink2);text-align:center}
 .steps li i{display:block;height:4px;border-radius:2px;background:var(--sunk2);margin-bottom:6px}
@@ -237,7 +262,41 @@ div.pocards:has(>section.card){column-gap:var(--s6)}
 .steps.full li{font-size:var(--t-sm)}
 .steps.full li i{height:6px;border-radius:3px}
 .steps li .lab{display:flex;align-items:flex-start;justify-content:center;gap:4px;white-space:normal;line-height:1.2;min-height:2.4em;overflow:visible}
-.steps.compact li:not(.now):not(.stuck) .lab{visibility:hidden}
+/* On cards the current step is named in the row above the bar, so the labels under it are for screen readers only. */
+.steps.compact li i{margin-bottom:0}
+.steps.compact li .lab{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* POs header. Desktop: two chip rows. Phone: one segmented control for type and a Filters button that opens a
+   sheet with the status list, so the first PO card is on screen without scrolling. */
+.po-mob{display:none}
+.po-desk .filters{margin:8px 0 0}
+.po-count{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:var(--s3) 0;font-size:var(--t-sm);min-height:28px}
+.po-flt{display:inline-flex;align-items:center;gap:8px;padding:2px 6px 2px 10px;border-radius:var(--r-pill);background:var(--accent-soft);color:var(--ink);font-weight:600}
+.po-flt .link{font-size:var(--t-sm)}
+.fbtn{flex:none;padding-inline:12px}
+.fbtn.on{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.fcount{min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-pill);background:var(--accent);color:var(--on-accent);font-size:var(--t-xs);font-weight:700;line-height:20px;text-align:center}
+/* Filter sheet: a radio list, one tap target per row with the count on the right. */
+dialog.fsheet{width:min(440px,calc(100vw - 24px))}
+.optlist{border:0;margin:0;padding:0;min-width:0;display:grid;gap:2px}
+.opt{position:relative;display:flex;align-items:center;gap:12px;min-height:48px;margin:0;padding:0 12px;border-radius:10px;font-weight:500;font-size:var(--t-base);color:var(--ink);cursor:pointer}
+.opt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.opt-dot{flex:none;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--fbd);display:grid;place-items:center}
+.opt-dot::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent);opacity:0;transform:scale(.5);transition:opacity var(--d-press) var(--ease-out),transform var(--d-press) var(--ease-out)}
+.opt-t{flex:1;min-width:0}
+.opt-n{color:var(--ink2);font-size:var(--t-sm);font-variant-numeric:tabular-nums}
+.opt:has(input:checked){background:var(--accent-soft);font-weight:650}
+.opt:has(input:checked) .opt-dot{border-color:var(--accent)}
+.opt:has(input:checked) .opt-dot::after{opacity:1;transform:none}
+.opt:has(input:checked) .opt-n{color:var(--ink)}
+.opt:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:-2px}
+
+/* Settings: label and value pairs that wrap instead of running off the edge */
+.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:8px 0 0;font-size:var(--t-md)}
+.kv dt{color:var(--ink2)}
+.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.setrow h2{min-width:0}
 
 /* tables */
 table{width:100%;border-collapse:collapse}
@@ -405,9 +464,12 @@ dialog::backdrop{background:var(--scrim)}
 dialog[open]::backdrop{animation:fade-in var(--d-enter) var(--ease-out) both}
 dialog[open][data-closing]{animation:dlg-out var(--d-exit) var(--ease-out) both}
 dialog[open][data-closing]::backdrop{animation:fade-out var(--d-exit) var(--ease-out) both}
-.dh{padding:18px 20px 6px;display:flex;align-items:center;justify-content:space-between;gap:8px}.dh .ib{margin-right:-10px}
+.dh{padding:18px 20px 6px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.dh .ib{margin:-10px -10px -10px 0;flex:none}
+.dh h2{min-width:0;overflow-wrap:anywhere;padding-top:2px}
+.db{overflow-wrap:anywhere}
+.db .btn,.db .chip,.db .pill,.db .tn,.db input,.db textarea{overflow-wrap:normal}
 .dh h2:focus{outline:none}
-.db{padding:4px 20px 12px;overflow:auto;max-height:62vh}
+.db{padding:4px 20px 12px;overflow:auto;max-height:62vh;overscroll-behavior:contain}
 .df{padding:12px 20px 18px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid var(--rule)}
 .bsheet{display:none}
 .bsheet[open]{display:block}
@@ -506,8 +568,9 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 @media (hover:hover) and (pointer:fine){
   .nav a:hover{background:var(--hover);color:var(--ink)}
   .syncchip:hover,.side .btn.sm:hover{background:var(--hover);color:var(--ink)}
-  .btn:hover{background:var(--hover);border-color:var(--fbd)}
-  .btn.pri:hover{background:var(--accent-h);border-color:var(--accent-h)}
+  /* Selected and disabled controls keep their own colours on hover: a hover tint under light text made it vanish. */
+  .btn:hover:not(:disabled){background:var(--hover);border-color:var(--fbd)}
+  .btn.pri:hover:not(:disabled){background:var(--accent-h);border-color:var(--accent-h)}
   .backbtn:hover{color:var(--ink);background:var(--hover);border-color:transparent}
   .btn:hover .lucide-arrow-right,.link:hover .lucide-arrow-right,.cbar:hover .go{transform:translateX(2px)}
   .backbtn:hover svg{transform:translateX(-2px)}
@@ -516,19 +579,29 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
   .ib:hover{background:var(--hover);color:var(--ink)}
   .link:hover{text-decoration-thickness:2px}
   .chip:hover{border-color:var(--fbd);background:var(--hover)}
-  input:hover,textarea:hover{border-color:var(--ink2)}
+  .chip[aria-pressed=true]:hover,.chip[aria-checked=true]:hover{background:var(--sel-h);border-color:var(--sel-h);color:var(--bg)}
+  input:hover:not(:disabled),textarea:hover:not(:disabled){border-color:var(--ink2)}
   .field:hover{border-color:var(--ink)}
-  .day:hover:not(:disabled){background:var(--hover)}
-  .seg button:hover{color:var(--ink)}
+  .day:hover:not(:disabled):not([aria-pressed=true]){background:var(--hover)}
+  .day[aria-pressed=true]:hover{background:var(--accent-h)}
+  .seg button:hover:not([aria-pressed=true]){color:var(--ink);background:color-mix(in srgb,var(--hover) 70%,transparent)}
   .kpi:hover{background:var(--hover)}
+  .kpi.has:hover{background:var(--tone-soft)}
+  .kpi:hover .kpi-go{transform:translateX(2px);color:var(--ink)}
+  .fbtn.on:hover{background:var(--accent-soft);border-color:var(--accent)}
+  .opt:hover{background:var(--hover)}
   .pocard:hover{border-color:var(--rule2)}
   .pocard:hover::after{opacity:1}
   .cbar:hover{background:var(--hover)}
   .rchip:hover{border-color:var(--fbd)}
+  .rchip[aria-pressed=true]:hover{background:var(--sel-h);border-color:var(--sel-h)}
   .dl-row:hover{background:color-mix(in srgb,var(--hover) 70%,transparent)}
   .dl-row:hover::before{opacity:1}
   .dl-code:hover{text-decoration-color:currentColor}
-  .tkstep:hover:not(.off){border-color:var(--fbd);background:var(--hover)}
+  .tkstep:hover:not(.off):not(.on){border-color:var(--fbd);background:var(--hover)}
+  .tkstep.on:hover:not(.off){border-color:var(--accent)}
+  .nav a[aria-current=page]:hover{background:var(--surface)}
+  .bs-list a[aria-current=page]:hover{background:var(--accent-soft)}
   table.sheet tr:hover td{background:var(--hover)}
   .cellbtn:hover{background:var(--hover)}
   .bs-list a:hover{background:var(--hover)}
@@ -567,10 +640,22 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
   .only-desk-i,.sbwrap{display:none}
   .only-mob-i{display:inline}
   .kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
-  .kpi{grid-column:span 2;padding:12px 10px 10px}
+  .kpi{grid-column:span 2;padding:12px 26px 10px 12px;min-height:72px}
   .kpi:nth-child(n+4){grid-column:span 3}
-  .kpi b{font-size:var(--t-lg)}
-  .kpi span{font-size:var(--t-xs)}
+  .kpi-n{font-size:var(--t-lg)}
+  .kpi-l{font-size:var(--t-xs)}
+  .kpi-go{position:absolute;right:6px;top:12px;margin:0}
+  .backbtn.tabback{display:none}
+  .po-head{margin-bottom:var(--s3)}
+  .po-head .sub{display:none}
+  .po-desk{display:none}
+  .po-mob{display:flex;gap:8px;align-items:stretch;margin-top:8px}
+  .po-mob .seg{flex:1 1 auto;min-width:0}
+  .po-mob .seg button{min-height:44px;padding:6px 8px}
+  .po-count{margin:8px 0}
+  .fsheet .df{flex-direction:row}
+  .fsheet .df .btn{flex:1 1 0;width:auto}
+  .pocard{padding:12px 14px}
   .pocards{grid-template-columns:minmax(0,1fr)}
   .split{grid-template-columns:minmax(0,1fr)}
   .btn{white-space:normal;text-align:center}
@@ -588,6 +673,10 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
   #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
   .df{flex-direction:column-reverse;align-items:stretch;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
   .df .btn{width:100%}
+  /* Two buttons sit side by side (secondary left, primary right) so the sheet keeps its height for content; three or more stack. */
+  .df:not(:has(>:nth-child(3))){flex-direction:row}
+  .df:not(:has(>:nth-child(3))) .btn{flex:1 1 0;width:auto;min-width:0}
+  .obx-prev{height:min(48vh,420px)}
   .hint{text-align:left}
   .loginpage{grid-template-columns:1fr}.lbrand{display:none}.lmobile{display:flex}
   /* dialogs become bottom sheets */
@@ -619,9 +708,16 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 }
 @media (max-width:380px){
   .seg button{padding:6px 8px;gap:5px}
+  .fbtn{padding-inline:10px}
   .dl-sels{width:100%}
   .dl-sels .field.vsel{flex:1 1 0;min-width:0}
   .vr-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* Under 340px the theme switch shows icons only; each button keeps its name for screen readers. */
+@media (max-width:339px){
+  .seg-ic .seg-l{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .seg-ic button{padding:6px 16px}
 }
 
 /* ---------- 16. Install and notifications ---------- */
@@ -663,7 +759,12 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 .obx-main p{margin:2px 0}
 .obx-subj,.obx-to{overflow-wrap:anywhere}
 .obx-act{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.obx-prev{width:100%;height:260px;border:1px solid var(--rule);border-radius:8px;background:#fff}
+/* Email review dialog. The preview is a picture of what Gmail holds, so it stays light (white mail) in both themes,
+   framed so it reads as a document inside the dialog rather than a hole in it. */
+.obx-prev{display:block;width:100%;height:min(44vh,380px);border:1px solid var(--rule2);border-radius:10px;background:#fff;color-scheme:light;box-shadow:var(--sh-1)}
+#obprev{margin:var(--s4) 0 6px;font-weight:600;color:var(--ink2)}
+.db input+.row{margin:10px 0 4px}
+.db input+.row+.mut{margin-top:4px}
 .trk-list{list-style:none;margin:8px 0;padding:0;max-height:220px;overflow:auto}
 .trk-list li{padding:8px 0;border-bottom:1px solid var(--rule);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;overflow-wrap:anywhere}
 .trk-h{font-size:var(--t-base);margin:18px 0 4px}
@@ -689,6 +790,32 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 .vp-msg.ok{background:var(--ok-soft);animation:enter var(--d-enter) var(--ease-out) both;transform-origin:top left}
 .vp-msg.bad{background:var(--late-soft)}
 .vp-fine{color:var(--ink2);font-size:15px}
+/* Vendor stepper: the same order as the Tracker in the app. Done = filled tick and date, next = ringed and the only
+   button on the card, later = grey with no action. A 2px rail joins the markers; it turns accent once a step is done. */
+.vp-prog{margin:14px 0 10px!important;font-size:15px;color:var(--ink2)}
+.vs{list-style:none;margin:0;padding:0}
+.vs-s{position:relative;display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;padding:0 0 16px}
+.vs-s:last-child{padding-bottom:2px}
+.vs-s:not(:last-child)::before{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:2px;border-radius:1px;background:var(--rule2)}
+.vs-s.done:not(:last-child)::before{background:var(--accent)}
+.vs-m{position:relative;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--rule2);background:var(--sunk);color:var(--on-accent)}
+.vs-s.done .vs-m{background:var(--accent);border-color:var(--accent)}
+.vs-s.next .vs-m{background:var(--surface);border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.vs-dot{width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.vs-b{display:flex;flex-direction:column;min-width:0;padding-top:1px}
+.vs-n{font-weight:600;font-size:17px;line-height:1.3}
+.vs-d{font-size:15px;line-height:1.35;color:var(--ink2);font-variant-numeric:tabular-nums}
+.vs-s.done .vs-d{color:var(--ok)}
+.vs-s.next .vs-n{font-size:19px;font-weight:700}
+.vs-s.next .vs-d{color:var(--accent);font-weight:600}
+.vs-s.later .vs-n{color:var(--ink2);font-weight:500}
+.vs-s.later{padding-bottom:12px}
+.vs-s.later .vs-d{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.vs-s.later .vs-b{padding-top:3px}
+.vs-s .vp-btn{margin-top:10px}
+/* The step just recorded settles in: 200ms, ease-out, scale and opacity only. Seen once per confirm, never on load. */
+@keyframes vs-tick{from{opacity:.4;transform:scale(.8)}to{opacity:1;transform:none}}
+.vs-s.fresh .vs-m{animation:vs-tick 200ms var(--ease-out) both}
 
 /* ---------- 17. Reduced motion (last, so it wins over every rule above at equal specificity) ---------- */
 @media (prefers-reduced-motion:reduce){
@@ -696,9 +823,9 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
   .intro .dl-row,.intro .todo,.intro .vrow,.intro .tkc,.intro .pocard,.intro .icard,.icard[data-closing],
   .pop,.cal,dialog[open],dialog[open]::backdrop,dialog[open][data-closing],dialog[open][data-closing]::backdrop,
   dialog:not(.gsd)[open],dialog:not(.gsd)[open][data-closing],
-  #toast.on,.busy,.tkstep.just .cbx svg,.bar .fill,.cbar .fill,.sk::after,.spin,.vp-msg.ok{animation:none}
+  #toast.on,.busy,.tkstep.just .cbx svg,.bar .fill,.cbar .fill,.sk::after,.spin,.vp-msg.ok,.vs-s.fresh .vs-m{animation:none}
   .sk::after{display:none}
   /* transitions */
   .btn,.btn svg,.ib,.link svg,.chip,.field,.field .chev,.day,.seg button,.sw,.sw span,.kpi,.kpi b,.pocard,.pocard::after,
-  .cbar,.cbar .go,.rchip,.bs-list a,.nsw .track,.nsw .knob,.vp-btn{transition:none}
+  .cbar,.cbar .go,.rchip,.bs-list a,.nsw .track,.nsw .knob,.vp-btn,.kpi-in,.kpi-go,.opt-dot::after{transition:none}
 }

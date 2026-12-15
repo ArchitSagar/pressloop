@@ -24,10 +24,11 @@ export async function registerDemoLink(token: string, rec: LinkRec): Promise<voi
 /** Steps vendors confirmed in this demo, merged into the demo tracker when it starts. */
 export const demoVendorSteps = () => steps();
 
-const facts = (i: UItem, done: string[]): ItemFacts => {
+const facts = (i: UItem, done: string[], doneOn?: Record<string, string>): ItemFacts => {
   const cfg = getSettings().steps;
-  return { id: i.id, vendorId: i.vendor, code: i.code, desc: i.desc, qty: i.qty, due: i.due, kind: i.kind, inProduction: i.stage === 'in_production', delivered: i.delivered, doneSteps: done, steps: i.kind === 'box' ? cfg.carton : cfg.label };
+  return { id: i.id, vendorId: i.vendor, code: i.code, desc: i.desc, qty: i.qty, due: i.due, kind: i.kind, inProduction: i.stage === 'in_production', delivered: i.delivered, doneSteps: done, doneOn, steps: i.kind === 'box' ? cfg.carton : cfg.label };
 };
+const doneOnOf = (i: UItem): Record<string, string> => ({ ...(i.steps ?? {}), ...(steps()[i.id] ?? {}) });
 const doneOf = (i: UItem) => [...Object.keys(i.steps ?? {}), ...Object.keys(steps()[i.id] ?? {})];
 
 export function demoVendorPorts(): VendorStepPorts {
@@ -39,7 +40,7 @@ export function demoVendorPorts(): VendorStepPorts {
       if (!r) return null;
       const token: TokenFacts = { tokenHash: hash, kind: r.kind, vendorId: r.vendorKey, itemId: r.itemId, step: r.step, expiresAtMs: r.expiresAtMs, usedAtMs: r.usedAtMs };
       const mine = all.filter((i) => i.vendor === r.vendorKey && (r.kind === 'session' ? i.stage === 'in_production' : i.id === r.itemId));
-      return { token, vendorName: vendorName(r.vendorKey), company: businessName, items: mine.map((i) => facts(i, doneOf(i))) };
+      return { token, vendorName: vendorName(r.vendorKey), company: businessName, items: mine.map((i) => facts(i, doneOf(i), doneOnOf(i))) };
     },
     async commit(hash, itemId, step) {
       const r = links()[hash];

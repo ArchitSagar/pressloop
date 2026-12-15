@@ -32,7 +32,7 @@ export function createDemoStore(): Store {
     o.changedAt = Date.now();
   };
   const openFor = (vendorKey: string) => trackerPlan(
-    items.filter((i) => i.vendor === vendorKey && i.stage === 'in_production' && !i.delivered).map((i) => ({ id: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, kind: i.kind, doneSteps: Object.keys(i.steps ?? {}) })),
+    items.filter((i) => i.vendor === vendorKey && i.stage === 'in_production' && !i.delivered).map((i) => ({ id: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, kind: i.kind, doneSteps: Object.keys(i.steps ?? {}), doneOn: i.steps })),
     (k) => (k === 'box' ? getSettings().steps.carton : getSettings().steps.label));
   const slips: Slip[] = [];
   let waiting: Waiting[] = [{ id: 'w1', who: 'BETA PACKAGING', at: '13 Dec, 6:10 pm', ids: ['BTPO260004-3'] }];
@@ -83,7 +83,7 @@ export function createDemoStore(): Store {
       const vendor = vendors.find((v) => v.key === vendorKey)!;
       const made = lines.map((l) => ({ l, token: generateToken() }));
       for (const m of made) await registerDemoLink(m.token, { kind: 'step', vendorKey, itemId: m.l.itemId, step: m.l.step, expiresAtMs: Date.parse(expiryFrom(Date.now())), usedAtMs: null });
-      addOut('other', { vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html: trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.l.code, desc: m.l.desc, qty: m.l.qty, dueText: fmt(m.l.due), step: m.l.step, url: vendorLink(origin, m.token) }))) });
+      addOut('other', { vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html: trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.l.code, desc: m.l.desc, qty: m.l.qty, dueText: fmt(m.l.due), step: m.l.step, steps: m.l.stepper, url: vendorLink(origin, m.token) }))) });
       return lines.length;
     },
     async createVendorSession(vendorKey, origin) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Choice, Select } from './controls';
-import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Share2, Truck, Award as AwardI } from 'lucide-react';
+import { CalendarClock, ChevronRight, SlidersHorizontal, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Share2, Truck, Award as AwardI } from 'lucide-react';
 import { getSettings } from './settings';
 import { InstallCard } from './notify';
 import { OutboxCard } from './outbox';
@@ -10,7 +10,7 @@ import { stuckOf } from './tracker';
 import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
 import { add, fmt, KN, type Job } from './model';
-import { Dlg, ItemPill, Num, PoCard, PoPill, Pill, Skeleton, Stepper, whoTxt } from './ui';
+import { Dlg, ItemPill, Num, PoCard, PoPill, Pill, Sheet, Skeleton, Stepper, still, whoTxt } from './ui';
 import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
@@ -161,6 +161,19 @@ export function Today({ c }: { c: Ctx }) {
   todo.sort((a, b) => b.pri - a.pri);
   const next7 = op.filter((p) => p.due && p.dd >= 0 && p.dd <= 7).sort((a, b) => a.dd - b.dd).slice(0, 6);
   const goto = (st: string) => { c.setFlt({ q: '', type: 'all', st }); c.go('pos'); };
+  // POs late jumps to the Delays list on this page: it already shows every late item, worst first, with the reason.
+  const toDelays = () => {
+    const el = document.getElementById('delays');
+    el?.scrollIntoView({ block: 'start', behavior: still() ? 'auto' : 'smooth' });
+    el?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  };
+  const kpis: [string, number, string, string, string, () => void][] = [
+    ['open', op.length, 'Open POs', 'k-neutral', 'Opens the PO list', () => goto('open')],
+    ['late', late.length, 'POs late', 'k-late', 'Jumps to Delays on this page', toDelays],
+    ['soon', soon.length, 'Due in 3 days', 'k-soon', 'Opens POs due in 3 days', () => goto('soon')],
+    ['bio', bio.length, 'Waiting on Biodeal', 'k-neutral', 'Opens POs waiting on Biodeal', () => goto('bio')],
+    ['you', you.length, 'Waiting on you', 'k-you', 'Opens POs waiting on you', () => goto('you')],
+  ];
   const heading = new Date(snap.today + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   const chases = (() => { const g = new Map<string, { w: (typeof snap.waiting)[number]; n: number }>(); snap.waiting.forEach((w) => { const k = w.who + '|' + [...w.ids].sort().join(','); const e = g.get(k); if (e) e.n++; else g.set(k, { w, n: 1 }); }); return [...g.values()]; })();
   return (
@@ -172,13 +185,17 @@ export function Today({ c }: { c: Ctx }) {
       <InstallCard />
       <OutboxCard c={c} />
       <Delays c={c} />
-      <div className="kpis" role="group" aria-label="Open POs at a glance">
-        <button className="kpi" onClick={() => goto('open')}><b className="tn"><Num n={op.length} /></b><span>Open POs</span></button>
-        <button className="kpi bad" onClick={() => goto('late')}><b className="tn"><Num n={late.length} /></b><span>POs late</span></button>
-        <button className="kpi warn" onClick={() => goto('soon')}><b className="tn"><Num n={soon.length} /></b><span>Due in 3 days</span></button>
-        <button className="kpi" onClick={() => goto('bio')}><b className="tn"><Num n={bio.length} /></b><span>Waiting on Biodeal</span></button>
-        <button className="kpi" onClick={() => goto('you')}><b className="tn"><Num n={you.length} /></b><span>Waiting on you</span></button>
-      </div>
+      <nav className="kpis" aria-label="Open POs at a glance">
+        {kpis.map(([k, n, label, tone, hint, run]) => (
+          <button key={k} type="button" className={`kpi ${tone} ${n > 0 ? 'has' : 'zero'}`} onClick={run} aria-describedby={`kh-${k}`}>
+            <span className="kpi-in">
+              <span className="kpi-n tn"><Num n={n} /></span>
+              <span className="kpi-l">{label}</span>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" className="kpi-go" />
+            <span id={`kh-${k}`} className="sr">{hint}</span>
+          </button>))}
+      </nav>
       <section><h2>Do now</h2><div className="list">
         {todo.length ? todo.slice(0, 9).map((t, k) => (
           <div className="todo" key={k} style={{ '--i': Math.min(k, 6) } as React.CSSProperties}><span className={`ic ${t.ic}`} aria-hidden="true">{TODO_ICON[t.e] ?? <Check size={18} />}</span><div className="grow"><p><b>{t.t}</b></p><small>{t.s}</small></div><button className={`btn ${t.primary ? 'pri' : ''}`} onClick={t.run}>{iconFor(t.b)}{t.b}</button></div>
@@ -196,31 +213,74 @@ export function Today({ c }: { c: Ctx }) {
   );
 }
 
+const PO_STATUS: [string, string][] = [['open', 'All open'], ['late', 'Late'], ['soon', 'Due in 3 days'], ['bio', 'Waiting on Biodeal'], ['you', 'Waiting on you'], ['done', 'Delivered']];
+const PO_TYPE: ['all' | 'box' | 'label', string][] = [['all', 'All'], ['box', 'Cartons'], ['label', 'Labels']];
+const poMatches = (p: Ctx['m']['pos'][number], st: string) => {
+  if (st === 'open') return p.st !== 'done';
+  if (st === 'late') return p.st === 'late';
+  if (st === 'soon') return p.st === 'soon';
+  if (st === 'bio') return p.st !== 'done' && p.bio;
+  if (st === 'you') return p.st !== 'done' && p.you;
+  if (st === 'done') return p.st === 'done';
+  return true;
+};
+
+/** Phone: the status filters live in a bottom sheet. The choice applies on Apply, so a stray tap changes nothing. */
+function PoFilterSheet({ c, base, onClose }: { c: Ctx; base: Ctx['m']['pos']; onClose: () => void }) {
+  const [st, setSt] = useState(c.flt.st);
+  return (
+    <Sheet title="Filter POs" onClose={onClose} foot={(close) => <>
+      <button type="button" className="btn" onClick={() => close(() => c.setFlt({ ...c.flt, st: 'open' }))}><XI size={18} aria-hidden="true" />Clear</button>
+      <button type="button" className="btn pri" onClick={() => close(() => c.setFlt({ ...c.flt, st }))}><Check size={18} aria-hidden="true" />Apply</button>
+    </>}>
+      <fieldset className="optlist">
+        <legend className="sr">Show</legend>
+        {PO_STATUS.map(([v, t]) => (
+          <label key={v} className="opt">
+            <input type="radio" name="post" value={v} checked={st === v} onChange={() => setSt(v)} />
+            <span className="opt-dot" aria-hidden="true" />
+            <span className="opt-t">{t}</span>
+            <span className="opt-n tn">{base.filter((p) => poMatches(p, v)).length}</span>
+          </label>))}
+      </fieldset>
+    </Sheet>
+  );
+}
+
 export function POs({ c }: { c: Ctx }) {
   const f = c.flt;
-  const P = c.m.pos.filter((p) => {
+  const [sheet, setSheet] = useState(false);
+  const base = c.m.pos.filter((p) => {
     if (f.q && !(p.id + ' ' + p.items.map((i) => i.code + ' ' + i.desc).join(' ')).toLowerCase().includes(f.q.toLowerCase())) return false;
-    if (f.type !== 'all' && !p.jobs.some((j) => j.kind === f.type)) return false;
-    if (f.st === 'open') return p.st !== 'done';
-    if (f.st === 'late') return p.st === 'late';
-    if (f.st === 'soon') return p.st === 'soon';
-    if (f.st === 'bio') return p.st !== 'done' && p.bio;
-    if (f.st === 'you') return p.st !== 'done' && p.you;
-    if (f.st === 'done') return p.st === 'done';
-    return true;
-  }).sort((a, b) => (b.late - a.late) || ((a.due ?? 'z') < (b.due ?? 'z') ? -1 : 1));
+    return f.type === 'all' || p.jobs.some((j) => j.kind === f.type);
+  });
+  const P = base.filter((p) => poMatches(p, f.st)).sort((a, b) => (b.late - a.late) || ((a.due ?? 'z') < (b.due ?? 'z') ? -1 : 1));
   const chip = (g: 'type' | 'st', v: string, t: string) => (
-    <button key={v} className="chip" aria-pressed={f[g] === v} onClick={() => c.setFlt({ ...f, [g]: v })}>{t}</button>
+    <button key={v} type="button" className="chip" aria-pressed={f[g] === v} onClick={() => c.setFlt({ ...f, [g]: v })}>{t}</button>
   );
+  const active = f.st !== 'open' ? 1 : 0;
+  const stLabel = PO_STATUS.find(([v]) => v === f.st)?.[1] ?? 'All open';
   return (
     <>
-      <h1>POs</h1><p className="sub">Most urgent first.</p>
+      <header className="pagehead po-head"><h1>POs</h1><p className="sub">Most urgent first.</p></header>
       <label htmlFor="q" className="sr">Search POs</label>
-      <div className="sbox"><Search size={18} aria-hidden="true" /><input id="q" type="search" placeholder="Search PO number, item code or product" value={f.q} autoComplete="off" onChange={(e) => c.setFlt({ ...f, q: e.target.value })} /></div>
-      <div className="filters" role="group" aria-label="Type">{chip('type', 'all', 'All')}{chip('type', 'box', 'Cartons')}{chip('type', 'label', 'Labels')}</div>
-      <div className="filters" role="group" aria-label="Status">{chip('st', 'open', 'All open')}{chip('st', 'late', 'Late')}{chip('st', 'soon', 'Due in 3 days')}{chip('st', 'bio', 'Waiting on Biodeal')}{chip('st', 'you', 'Waiting on you')}{chip('st', 'done', 'Delivered')}</div>
-      <p className="mut">{P.length} PO{P.length === 1 ? '' : 's'}</p>
+      <div className="sbox"><Search size={18} aria-hidden="true" /><input id="q" type="search" placeholder="PO number, item code or product" value={f.q} autoComplete="off" onChange={(e) => c.setFlt({ ...f, q: e.target.value })} /></div>
+      <div className="po-desk">
+        <div className="filters" role="group" aria-label="Type">{PO_TYPE.map(([v, t]) => chip('type', v, t))}</div>
+        <div className="filters" role="group" aria-label="Status">{PO_STATUS.map(([v, t]) => chip('st', v, t))}</div>
+      </div>
+      <div className="po-mob">
+        <div className="seg full" role="group" aria-label="Type">{PO_TYPE.map(([v, t]) => <button key={v} type="button" aria-pressed={f.type === v} onClick={() => c.setFlt({ ...f, type: v })}>{t}</button>)}</div>
+        <button type="button" className={`btn fbtn ${active ? 'on' : ''}`} aria-haspopup="dialog" aria-expanded={sheet} onClick={() => setSheet(true)}>
+          <SlidersHorizontal size={18} aria-hidden="true" />Filters{active > 0 && <span className="fcount tn" aria-hidden="true">{active}</span>}<span className="sr">{active ? `, ${active} on: ${stLabel}` : ', none on'}</span>
+        </button>
+      </div>
+      <p className="po-count mut" aria-live="polite">
+        <span className="tn">{P.length} PO{P.length === 1 ? '' : 's'}</span>
+        {active > 0 && <span className="po-flt">{stLabel}<button type="button" className="link" onClick={() => c.setFlt({ ...f, st: 'open' })}>Clear<span className="sr"> the {stLabel} filter</span></button></span>}
+      </p>
       {P.length ? <div className="pocards">{P.map((p) => <PoCard key={p.id} p={p} m={c.m} onOpen={(id) => c.go('po', id)} />)}</div> : <div className="card empty">No POs match. Clear the search or pick another filter.</div>}
+      {sheet && <PoFilterSheet c={c} base={base} onClose={() => setSheet(false)} />}
     </>
   );
 }

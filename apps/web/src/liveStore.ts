@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { expiryFrom, generateToken, hashToken, normalizePhone, trackerEmailHtml, trackerPlan, vendorLink, type OutboxStatus } from '@pressloop/core';
+import { bridgeFacts, expiryFrom, generateToken, hashToken, kolkataDate, normalizePhone, trackerEmailHtml, trackerPlan, vendorLink, type OutboxStatus } from '@pressloop/core';
 import { add, fmt } from './model';
 import { businessName, getSettings, setSettings } from './settings';
 import { todayIso, type Slab, type Draft, type Kind, type OutboxView, type Snapshot, type Store, type UItem } from './store';
@@ -79,14 +79,18 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       .eq('assigned_vendor_id', vid).eq('stage', 'in_production').is('archived_at', null).limit(300);
     fail(error);
     const ids = (data ?? []).map((r: Row) => r.id as string);
-    const { data: st, error: se } = ids.length ? await db.from('item_steps').select('po_item_id,step').in('po_item_id', ids).not('done_at', 'is', null) : { data: [] as Row[], error: null };
+    const { data: st, error: se } = ids.length ? await db.from('item_steps').select('po_item_id,step,done_at').in('po_item_id', ids).not('done_at', 'is', null) : { data: [] as Row[], error: null };
     fail(se);
     const done = new Map<string, string[]>();
-    for (const s of st ?? []) done.set(s.po_item_id, [...(done.get(s.po_item_id) ?? []), s.step]);
+    const doneOn = new Map<string, Record<string, string>>();
+    for (const s of st ?? []) {
+      done.set(s.po_item_id, [...(done.get(s.po_item_id) ?? []), s.step]);
+      doneOn.set(s.po_item_id, { ...(doneOn.get(s.po_item_id) ?? {}), [s.step]: kolkataDate(Date.parse(s.done_at)) });
+    }
     const cfg = getSettings().steps;
     const lines = trackerPlan((data ?? []).map((r: Row) => ({
       id: r.id, code: r.items.code, desc: r.items.description, qty: Number(r.qty), kind: kindOf(r.items.type),
-      due: r.expected_delivery ?? add(r.purchase_orders?.po_date ?? todayIso(), 10), doneSteps: done.get(r.id) ?? [],
+      due: r.expected_delivery ?? add(r.purchase_orders?.po_date ?? todayIso(), 10), doneSteps: done.get(r.id) ?? [], doneOn: doneOn.get(r.id),
     })), (k) => (k === 'box' ? cfg.carton : cfg.label));
     return { vid, lines };
   };
@@ -115,10 +119,11 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const since = new Date(Date.now() - 7 * 864e5).toISOString();
       const qOb = db.from('email_outbox').select('id,kind,to_email,subject,body_html,status,app_rev,synced_rev,conflict,gmail_message_id,error,created_at,sent_via,sent_at')
         .eq('delivery_mode', 'gmail_draft').or(`status.in.(draft_requested,gmail_draft,send_requested,draft_missing),and(status.eq.sent,sent_at.gte.${since})`).order('created_at', { ascending: false }).limit(60);
+      const qBr = db.from('audit_log').select('at,action,detail').in('action', ['bridge_heartbeat', 'bridge.error']).order('at', { ascending: false }).limit(4);
       const qSet = db.from('tenant_settings').select('settings').limit(1).maybeSingle();
       const qQr = db.from('quote_requests').select('vendor_id,po_id,sent_at').not('sent_at', 'is', null).limit(2000);
       const qQ = db.from('quotes').select('vendor_id,received_at,po_items(po_id)').limit(5000);
-      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet, rAp, rLog, rOb] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet, qAp, qLog, qOb]);
+      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet, rAp, rLog, rOb, rBr] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet, qAp, qLog, qOb, qBr]);
       setSettings(rSet.error ? null : rSet.data?.settings);
       const vs = activeOnly(vsAll);
       const byId = new Map(vsAll.map((v) => [v.id as string, v.key as string]));
@@ -195,12 +200,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           const status = o.status as OutboxStatus;
           const c = o.conflict as { to?: string; subject?: string; body_html?: string } | null;
           return {
-            id: o.id, kind: o.kind, status, to: o.to_email, subject: o.subject, html: o.body_html, error: o.error ?? null, createdAt: fmtAt(o.created_at), sentVia: o.sent_via ?? null,
+            id: o.id, kind: o.kind, status, to: o.to_email, subject: o.subject, html: o.body_html, createdAtIso: o.created_at, error: o.error ?? null, createdAt: fmtAt(o.created_at), sentVia: o.sent_via ?? null,
             pendingSync: o.app_rev > o.synced_rev || status === 'draft_requested' || status === 'send_requested',
             conflict: c ? { to: c.to ?? '', subject: c.subject ?? '', html: c.body_html ?? '' } : null,
             gmailUrl: o.gmail_message_id ? `https://mail.google.com/mail/#drafts?compose=${encodeURIComponent(o.gmail_message_id)}` : 'https://mail.google.com/mail/#drafts',
           };
         }),
+        bridge: rBr.error ? undefined : bridgeFacts(rBr.data ?? []),
         account: rUser.data.user?.email ?? '',
         customerName: 'Biodeal',
         usualByCode,
@@ -303,7 +309,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       await insertTokens(await Promise.all(made.map(async (m) => ({
         tenant_id: tenantId, token_hash: await hashToken(m.token), kind: 'step', vendor_id: vid, item_id: m.line.itemId, step: m.line.step, expires_at: expiryFrom(Date.now()),
       }))));
-      const html = trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.line.code, desc: m.line.desc, qty: m.line.qty, dueText: fmt(m.line.due), step: m.line.step, url: vendorLink(origin, m.token) })));
+      const html = trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.line.code, desc: m.line.desc, qty: m.line.qty, dueText: fmt(m.line.due), step: m.line.step, steps: m.line.stepper, url: vendorLink(origin, m.token) })));
       await queueMany('other', [{ vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html }], false, true, { tracker: vendorKey });
       await audit('tracker.drafted', 'vendors', vid, { items: lines.length });
       return lines.length;

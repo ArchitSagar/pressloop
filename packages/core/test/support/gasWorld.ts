@@ -41,16 +41,24 @@ export class World {
   lockHeld = false;
   failPatch: ((path: string, body: Row) => boolean) | null = null;
   createDraftFails = false;
+  getDraftsFails = false;
+  failGet: ((path: string) => boolean) | null = null;
+  /** handler names of the project's triggers, as ScriptApp.getProjectTriggers() reports them */
+  triggers: string[] = ['outboxTick'];
+  legacySent: { to: string; subject: string }[] = [];
+  props: Record<string, string>;
   private seq = 0;
   private ctx: Record<string, Fn>;
 
-  constructor() {
+  constructor(files: string[] = ['Code.gs', 'Push.gs', 'Drafts.gs']) {
     const props: Record<string, string> = { SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_KEY: 'k', TENANT_ID: TENANT, PUSH_HOOK_SECRET: 's'.repeat(32) };
+    this.props = props;
     const world = this;
     const sandbox = {
       console: { log() {}, warn() {}, error() {} },
       PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null }) },
       UrlFetchApp: { fetch: (url: string, opts: { method: string; payload?: string; headers: Record<string, string> }) => world.fetch(url, opts) },
+      ScriptApp: { getProjectTriggers: () => world.triggers.map((h) => ({ getHandlerFunction: () => h, getEventType: () => 'CLOCK' })) },
       LockService: { getScriptLock: () => ({ tryLock: () => (world.lockHeld ? false : (world.lockHeld = true)), releaseLock: () => { world.lockHeld = false; } }) },
       Utilities: {
         DigestAlgorithm: { SHA_256: 'sha256' },
@@ -60,14 +68,14 @@ export class World {
       },
       GmailApp: {
         createDraft: (to: string, subject: string, _plain: string, opts: { htmlBody: string }) => world.createDraft(to, subject, opts.htmlBody),
-        getDrafts: () => [...world.drafts.values()].map((d) => world.draftObj(d)),
+        getDrafts: () => { if (world.getDraftsFails) throw new Error('Exception: Authorization is required to perform that action.'); return [...world.drafts.values()].map((d) => world.draftObj(d)); },
         search: (q: string) => world.search(q),
-        sendEmail: () => { throw new Error('legacy send not expected here'); },
+        sendEmail: (to: string, subject: string) => { world.legacySent.push({ to, subject }); },
       },
     };
     const context = createContext(sandbox);
     // bridge/Push.gs calls pushSweep through UrlFetchApp; count those calls instead
-    runInContext(['Code.gs', 'Push.gs', 'Drafts.gs'].map(bridgeFile).join('\n'), context);
+    runInContext(files.map(bridgeFile).join('\n'), context);
     this.ctx = context as unknown as Record<string, Fn>;
   }
 
@@ -85,6 +93,7 @@ export class World {
     const prefer = opts.headers.Prefer ?? '';
     const body = opts.payload ? (JSON.parse(opts.payload) as Row | Row[]) : undefined;
     const method = opts.method.toLowerCase();
+    if (method === 'get' && this.failGet?.(u.pathname + u.search)) return respond(500, { message: 'injected failure' });
     if (method === 'get') return respond(200, table.filter((r) => matches(r, u.searchParams)).map((r) => ({ ...r })));
     if (method === 'patch') {
       if (this.failPatch?.(u.pathname + u.search, body as Row)) return respond(500, { message: 'injected failure' });
@@ -163,7 +172,9 @@ export class World {
   gmailSend(draftId: string) { (this.draftObj(this.drafts.get(draftId)!).send as Fn)(); }
   gmailEdit(draftId: string, patch: Partial<DraftRec>) { Object.assign(this.drafts.get(draftId)!, patch, { msgId: `m${++this.seq}`, dateMs: Date.now() }); }
   snapshot(): string {
-    return JSON.stringify({ t: this.tables, d: [...this.drafts.values()], s: this.sent });
+    // the heartbeat row moves on every run by design, so it is left out of the "nothing changed" comparison
+    const tables = { ...this.tables, audit_log: this.tables.audit_log!.filter((a) => a.action !== 'bridge_heartbeat') };
+    return JSON.stringify({ t: tables, d: [...this.drafts.values()], s: this.sent, l: this.legacySent });
   }
 }
 

@@ -9,8 +9,13 @@
  * nextOutboxStatus, matchSent, normSubject and massChangeGuard repeat packages/core/src/outbox.ts. Both are
  * tested against packages/core/test/vectors/outbox.json. Keep them in step.
  *
- * Needs Code.gs (CFG, rest, sendApproved) and Push.gs (notify, pushSweep).
+ * Needs Code.gs (CFG, rest, sendApprovedRows) and Push.gs (notify, pushSweep).
+ *
+ * Failures are loud: every run writes a 'bridge_heartbeat' audit row (one row, updated in place), and a failure writes
+ * a 'bridge.error' audit row with the message. The app reads both. Run bridgeCheck() from the editor to see the verdict.
  */
+var BRIDGE_VERSION = 'drafts-2026-12-15.2';
+var REQUIRED_PROPS = ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'TENANT_ID'];
 var DRAFT_OPEN = 'draft_requested,gmail_draft,send_requested';
 var DRAFT_MAX_ATTEMPTS = 5;
 var DRAFT_MAX_CREATES = 20;
@@ -245,7 +250,14 @@ function checkUnconfirmed(map) {
   return queued;
 }
 
+/** Throws with the name of every Script Property the bridge cannot run without, so a typo is not a silent empty run. */
+function needConfig() {
+  var missing = REQUIRED_PROPS.filter(function (name) { return !PROP.getProperty(name); });
+  if (missing.length) throw new Error('Script Property not set: ' + missing.join(', '));
+}
+
 function tickDrafts() {
+  needConfig();
   var c = CFG();
   var base = '/rest/v1/email_outbox?tenant_id=eq.' + c.tenant + '&delivery_mode=eq.gmail_draft';
   var tail = '&select=*&order=created_at.asc&limit=50';
@@ -296,16 +308,108 @@ function tickDrafts() {
   return checkUnconfirmed(map) || queued;
 }
 
-/** The 5-minute trigger. Replaces the plain sendApproved trigger, which still runs at the end of every pass. */
+/** Updates the tenant's single audit row for this action, or creates it. A repeating failure stays one row. */
+function upsertBridgeAudit(action, detail) {
+  var c = CFG();
+  var at = new Date().toISOString();
+  var rows = rest('patch', '/rest/v1/audit_log?tenant_id=eq.' + c.tenant + '&entity=eq.bridge&action=eq.' + action, { at: at, detail: detail }, { Prefer: 'return=representation' });
+  if (!rows || !rows.length) rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, actor: null, action: action, entity: 'bridge', entity_id: null, detail: detail, at: at });
+}
+
+/** Never throws: a failure to report must not hide the failure being reported. */
+function recordBridgeError(where, e) {
+  try { upsertBridgeAudit('bridge.error', { where: where, message: String(e && e.message ? e.message : e).slice(0, 300), version: BRIDGE_VERSION }); }
+  catch (inner) { console.error('bridge.error not saved: ' + inner); }
+}
+
+function recordHeartbeat(problem) {
+  try { upsertBridgeAudit('bridge_heartbeat', { version: BRIDGE_VERSION, ok: !problem, error: problem ? String(problem).slice(0, 300) : null }); }
+  catch (e) { console.error('heartbeat not saved: ' + e); }
+}
+
+/**
+ * The 5-minute trigger. Runs the draft step, then the older approved-email step, and reports how it went.
+ * A failure of either is saved for the app, and thrown at the end so Apps Script also emails its failure summary.
+ */
 function outboxTick() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(0)) { console.log('outboxTick: another run is in progress'); return; }
   var queued = false;
+  var problem = null;
   try {
-    try { queued = tickDrafts(); } catch (e) { console.error('tickDrafts: ' + e); }
-    sendApproved();
+    try { queued = tickDrafts(); } catch (e) { problem = 'tickDrafts: ' + e; console.error(problem); recordBridgeError('tickDrafts', e); }
+    try { sendApprovedRows(); } catch (e) { problem = problem || 'sendApproved: ' + e; console.error('sendApproved: ' + e); recordBridgeError('sendApproved', e); }
+    recordHeartbeat(problem);
   } finally {
     lock.releaseLock();
   }
   if (queued) pushSweep();
+  if (problem) throw new Error(problem);
 }
+
+// ---- owner check ----
+
+/** The plain-language answer for bridgeCheck, worst problem first. facts is built by bridgeCheck. */
+function bridgeVerdict(f) {
+  if (f.missingProps.length) return 'SETTINGS MISSING: ' + f.missingProps.join(', ') + '. Add them in Project Settings, Script Properties.';
+  if (!f.has.pushSweep || !f.has.notify) return 'PUSH.GS MISSING: paste Push.gs from the bridge folder into this project and save. Drafts.gs needs it.';
+  if (f.supabaseError) return 'CANNOT READ SUPABASE: ' + f.supabaseError + ' Check SUPABASE_URL and SUPABASE_SERVICE_KEY.';
+  if (f.tickError) return 'THE DRAFT STEP FAILS: ' + f.tickError;
+  if (!f.triggers.outboxTick) return 'TRIGGER MISSING: run install() once' + (f.triggers.sendApproved ? ' (the old sendApproved trigger is covering for now)' : ', nothing runs the bridge on a timer') + '.';
+  if (f.waitingAfter > 0) return 'STILL WAITING: ' + f.waitingAfter + ' draft request(s) were not made. Look at the Execution log and at bridge.error in the audit log.';
+  return 'OK: the bridge runs every 5 minutes and the draft step works.';
+}
+
+/** Run from the Apps Script editor. Prints what is wrong in plain words and returns the same text. */
+function bridgeCheck() {
+  var out = [];
+  var say = function (line) { out.push(line); console.log(line); };
+  var has = {
+    outboxTick: typeof outboxTick === 'function', tickDrafts: typeof tickDrafts === 'function',
+    pushSweep: typeof pushSweep === 'function', notify: typeof notify === 'function', syncSheet: typeof syncSheet === 'function',
+    pullInbox: typeof pullInbox === 'function', sendApproved: typeof sendApproved === 'function',
+  };
+  say('Bridge version in this project: ' + BRIDGE_VERSION);
+  Object.keys(has).forEach(function (name) { say('Function ' + name + ': ' + (has[name] ? 'yes' : 'no')); });
+
+  var handlers = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+  var triggers = {
+    outboxTick: handlers.indexOf('outboxTick') >= 0, sendApproved: handlers.indexOf('sendApproved') >= 0,
+    pullInbox: handlers.indexOf('pullInbox') >= 0, syncSheet: handlers.indexOf('syncSheet') >= 0,
+  };
+  say('Triggers in this project: ' + (handlers.length ? handlers.join(', ') : 'none'));
+  Object.keys(triggers).forEach(function (name) { say('Trigger ' + name + ': ' + (triggers[name] ? 'yes' : 'no')); });
+
+  var wanted = REQUIRED_PROPS.concat(['PUSH_HOOK_SECRET', 'CUSTOMER_EMAILS', 'PROGRESS_SHEET_ID']);
+  var missingProps = [];
+  wanted.forEach(function (name) {
+    var set = !!PROP.getProperty(name);
+    say('Script Property ' + name + ': ' + (set ? 'set' : 'NOT SET'));
+    if (!set && REQUIRED_PROPS.indexOf(name) >= 0) missingProps.push(name);
+  });
+
+  var facts = { has: has, triggers: triggers, missingProps: missingProps, supabaseError: null, tickError: null, waitingBefore: 0, waitingAfter: 0 };
+  var waiting = function () {
+    var c = CFG();
+    return rest('get', '/rest/v1/email_outbox?tenant_id=eq.' + c.tenant + '&delivery_mode=eq.gmail_draft&status=eq.draft_requested&select=id').length;
+  };
+  if (!missingProps.length) {
+    try { facts.waitingBefore = waiting(); } catch (e) { facts.supabaseError = String(e).slice(0, 200); }
+    say('Waiting for the bridge before: ' + (facts.supabaseError ? 'unknown' : facts.waitingBefore));
+    if (!facts.supabaseError) {
+      var lock = LockService.getScriptLock();
+      if (!lock.tryLock(30000)) { facts.tickError = 'another run held the lock for 30 seconds. Try again.'; }
+      else {
+        try { tickDrafts(); say('Ran the draft step once: no error.'); }
+        catch (e) { facts.tickError = String(e).slice(0, 300); say('Ran the draft step once: ERROR ' + facts.tickError); }
+        finally { lock.releaseLock(); }
+      }
+      try { facts.waitingAfter = waiting(); } catch (e) { facts.supabaseError = String(e).slice(0, 200); }
+      say('Waiting for the bridge after: ' + facts.waitingAfter);
+    }
+  }
+  var verdict = 'VERDICT: ' + bridgeVerdict(facts);
+  say(verdict);
+  return out.join('\n');
+}
+

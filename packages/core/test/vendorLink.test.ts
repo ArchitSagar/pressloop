@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createRateLimiter, decideConfirm, expiryFrom, generateToken, handleVendorStep, hashToken, isWellFormedToken, kolkataDate, nextStep, normalizePhone,
-  sameDigest, tokenFromPath, trackerPlan, trackerEmailHtml, vendorLink, vendorStepsFor, whatsappText, whatsappUrl,
+  sameDigest, stepperFor, tokenFromPath, trackerPlan, trackerEmailHtml, vendorLink, vendorStepsFor, whatsappText, whatsappUrl,
   type ItemFacts, type LookupResult, type TokenFacts, type VendorStepPorts,
 } from '../src/vendorLink';
 
@@ -49,6 +49,32 @@ describe('expiry and dates', () => {
     expect(kolkataDate(Date.UTC(2026, 11, 14, 18, 29, 59))).toBe('2026-12-14');
     expect(kolkataDate(Date.UTC(2026, 11, 14, 18, 30, 0))).toBe('2026-12-15');
     expect(kolkataDate(Date.UTC(2026, 11, 31, 20, 0, 0))).toBe('2027-01-01');
+  });
+});
+
+describe('stepperFor', () => {
+  it('marks done steps with their date, the first open step next, the rest later', () => {
+    expect(stepperFor('box', CARTON, ['Paper OK', 'Printed'], { 'Paper OK': '2026-12-12', Printed: '2026-12-14' })).toEqual([
+      { name: 'Paper OK', state: 'done', on: '2026-12-12' },
+      { name: 'Printed', state: 'done', on: '2026-12-14' },
+      { name: 'Drip off/UV', state: 'next', on: null },
+      { name: 'Cutting', state: 'later', on: null },
+      { name: 'Pasting', state: 'later', on: null },
+      { name: 'Dispatch', state: 'later', on: null },
+    ]);
+  });
+  it('lists only Printed for a label', () => {
+    expect(stepperFor('label', ['Printed', 'Dispatch'], [], {})).toEqual([{ name: 'Printed', state: 'next', on: null }]);
+    expect(stepperFor('label', ['Printed', 'Dispatch'], ['Printed'], { Printed: '2026-12-15' })).toEqual([{ name: 'Printed', state: 'done', on: '2026-12-15' }]);
+  });
+  it('has no next step when everything is done, and a done step without a date has no date', () => {
+    const all = stepperFor('box', CARTON, CARTON, undefined);
+    expect(all.map((e) => e.state)).toEqual(Array(6).fill('done'));
+    expect(all.every((e) => e.on === null)).toBe(true);
+  });
+  it('ignores a malformed date', () => expect(stepperFor('box', ['A'], ['A'], { A: 'yesterday' })[0]).toEqual({ name: 'A', state: 'done', on: null }));
+  it('keeps the next step as the first open one even when a later step was ticked out of order', () => {
+    expect(stepperFor('box', ['A', 'B', 'C'], ['B'], {}).map((e) => e.state)).toEqual(['next', 'done', 'later']);
   });
 });
 
@@ -186,6 +212,26 @@ describe('handleVendorStep', () => {
     expect(r.body.state).toBe('out_of_order');
     expect(db.ports.commit).not.toHaveBeenCalled();
   });
+  it('returns the full stepper for each item and records only the next step', async () => {
+    const raw = generateToken();
+    const db = fakeDb(sessionToken({ tokenHash: await hashToken(raw) }), [item({ doneSteps: ['Paper OK'], doneOn: { 'Paper OK': '2026-12-12' } }), item({ id: 'l1', code: 'LAB1', kind: 'label', steps: ['Printed', 'Dispatch'] })]);
+    const lim = createRateLimiter(30, 60_000);
+    const v = await handleVendorStep(post({ action: 'view', token: raw }), db.ports, lim);
+    const rows = v.body.items as { itemId: string; step: string; steps: { name: string; state: string; on: string | null }[] }[];
+    expect(rows[0]!.steps.map((e) => `${e.name}:${e.state}`)).toEqual(['Paper OK:done', 'Printed:next', 'Drip off/UV:later', 'Cutting:later', 'Pasting:later', 'Dispatch:later']);
+    expect(rows[0]!.steps[0]!.on).toBe('2026-12-12');
+    expect(rows[1]!.steps).toEqual([{ name: 'Printed', state: 'next', on: null }]);
+    expect(JSON.stringify(v.body)).not.toMatch(/doneOn|biodeal|rate/i);
+    const skip = await handleVendorStep(post({ action: 'confirm', token: raw, itemId: 'i1', step: 'Cutting' }), db.ports, lim);
+    expect(skip.body.state).toBe('out_of_order');
+    expect(db.state.items[0]!.doneSteps).toEqual(['Paper OK']);
+  });
+  it('a single-step link also carries the stepper of its item', async () => {
+    const raw = generateToken();
+    const db = fakeDb(stepToken({ tokenHash: await hashToken(raw), step: 'Printed' }), [item({ doneSteps: ['Paper OK'], doneOn: { 'Paper OK': '2026-12-12' } })]);
+    const v = await handleVendorStep(post({ action: 'view', token: raw }), db.ports, createRateLimiter(30, 60_000));
+    expect((v.body.items as { steps: unknown[] }[])[0]!.steps).toHaveLength(6);
+  });
   it('session link lists next steps, confirms one item at a time and never leaks customer or rates', async () => {
     const raw = generateToken();
     const db = fakeDb(sessionToken({ tokenHash: await hashToken(raw) }), [item(), item({ id: 'i2', code: 'PIC002', doneSteps: ['Paper OK'] })]);
@@ -221,6 +267,17 @@ describe('messages', () => {
     expect(html).toContain('Carton &lt;b&gt;100&lt;/b&gt;ml');
     expect(html).not.toMatch(/<form|<script|<input|<img|biodeal|rate/i);
   });
+  it('shows the stepper in the email: done with date, next as the link, later greyed, no script or form', () => {
+    const html = trackerEmailHtml('ALPHA', 'Arjun Print and Pack', [{ ...items[0]!, steps: [
+      { name: 'Paper OK', state: 'done', on: '2026-12-12' }, { name: 'Printed', state: 'next', on: null }, { name: 'Cutting', state: 'later', on: null }] }]);
+    expect(html).toContain('Paper OK');
+    expect(html).toContain('12 Dec 2026');
+    expect(html.match(/href="/g)).toHaveLength(1);
+    expect(html).toContain('Tap when done: Printed');
+    expect(html).toMatch(/color:#9a9a9a[^>]*>[^<]*Cutting/);
+    expect(html).not.toMatch(/<form|<script|<input|<img|biodeal|rate/i);
+  });
+  it('still builds without a stepper', () => expect(trackerEmailHtml('A', 'B', items)).toContain('Tap when done: Printed'));
   it('normalises Indian numbers and refuses junk', () => {
     expect(normalizePhone('98765 43210')).toBe('919876543210');
     expect(normalizePhone('+91 98765-43210')).toBe('919876543210');

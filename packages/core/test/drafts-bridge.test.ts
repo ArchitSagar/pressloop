@@ -295,3 +295,146 @@ describe('Drafts.gs addresses', () => {
     expect(w.searches.at(-1)).toMatch(/^in:sent to:v1@vendor\.test after:\d+$/);
   });
 });
+
+const beats = (w: World) => w.tables.audit_log!.filter((a) => a.action === 'bridge_heartbeat');
+const errors = (w: World) => w.tables.audit_log!.filter((a) => a.action === 'bridge.error');
+const detail = (r: Row) => r.detail as Record<string, unknown>;
+
+describe('bridge heartbeat and loud failures', () => {
+  it('writes one heartbeat row with the time and version, and updates it on every run', () => {
+    const w = new World();
+    w.run('outboxTick');
+    w.run('outboxTick');
+    w.run('outboxTick');
+    expect(beats(w)).toHaveLength(1);
+    expect(detail(beats(w)[0]!)).toMatchObject({ ok: true, error: null });
+    expect(String(detail(beats(w)[0]!).version)).toMatch(/^drafts-\d{4}-\d{2}-\d{2}/);
+    expect(Date.parse(String(beats(w)[0]!.at))).toBeGreaterThan(Date.now() - 60_000);
+    expect(errors(w)).toHaveLength(0);
+  });
+
+  it('writes a bridge.error row when tickDrafts throws, still sends approved mail, and reports the problem', () => {
+    const w = new World();
+    w.getDraftsFails = true;
+    w.queue();
+    w.tables.email_outbox!.push({ id: 'legacy1', tenant_id: 'T1', to_email: 'cust@x.test', subject: 'Old style', body_html: '<p>Hi</p>', status: 'approved', delivery_mode: 'gmail_draft' });
+    expect(() => w.run('outboxTick')).toThrow(/tickDrafts/);
+    expect(errors(w)).toHaveLength(1);
+    expect(detail(errors(w)[0]!)).toMatchObject({ where: 'tickDrafts' });
+    expect(String(detail(errors(w)[0]!).message)).toContain('Authorization is required');
+    expect(detail(beats(w)[0]!)).toMatchObject({ ok: false });
+    expect(String(detail(beats(w)[0]!).error)).toContain('Authorization is required');
+    expect(w.legacySent).toHaveLength(1);
+    expect(w.lockHeld).toBe(false);
+  });
+
+  it('keeps one error row for a failure that repeats every five minutes', () => {
+    const w = new World();
+    w.getDraftsFails = true;
+    for (let n = 0; n < 3; n++) expect(() => w.run('outboxTick')).toThrow();
+    expect(errors(w)).toHaveLength(1);
+  });
+
+  it('records a Supabase failure on the very first request of tickDrafts', () => {
+    const w = new World();
+    w.failGet = (path) => path.includes('/email_outbox') && path.includes('delivery_mode=eq.gmail_draft');
+    expect(() => w.run('outboxTick')).toThrow();
+    expect(String(detail(errors(w)[0]!).message)).toContain('email_outbox');
+  });
+
+  it('refuses to run without its settings and says which one is missing', () => {
+    const w = new World();
+    delete w.props.TENANT_ID;
+    expect(() => w.run('tickDrafts')).toThrow(/TENANT_ID/);
+  });
+
+  it('does not write a heartbeat when another run holds the lock', () => {
+    const w = new World();
+    w.lockHeld = true;
+    w.run('outboxTick');
+    expect(beats(w)).toHaveLength(0);
+  });
+});
+
+describe('the old sendApproved trigger', () => {
+  it('runs the whole tick, so an un-reinstalled bridge still makes drafts', () => {
+    const w = new World();
+    const r = w.queue();
+    w.run('sendApproved');
+    expect(w.row(String(r.id)).status).toBe('gmail_draft');
+    expect(beats(w)).toHaveLength(1);
+  });
+  it('is safe to run together with outboxTick and changes nothing the second time', () => {
+    const w = new World();
+    w.queue();
+    w.run('sendApproved');
+    const after = w.snapshot();
+    w.run('outboxTick');
+    w.run('sendApproved');
+    expect(w.snapshot()).toBe(after);
+    expect(w.drafts.size).toBe(1);
+  });
+  it('sends approved mail once through either entry', () => {
+    const w = new World();
+    w.tables.email_outbox!.push({ id: 'legacy1', tenant_id: 'T1', to_email: 'cust@x.test', subject: 'Old style', body_html: '<p>Hi</p>', status: 'approved', delivery_mode: 'gmail_draft' });
+    w.run('sendApproved');
+    w.run('outboxTick');
+    expect(w.legacySent).toHaveLength(1);
+  });
+  it('still works when Drafts.gs is not installed', () => {
+    const w = new World(['Code.gs', 'Push.gs']);
+    w.tables.email_outbox!.push({ id: 'legacy1', tenant_id: 'T1', to_email: 'cust@x.test', subject: 'Old style', body_html: '<p>Hi</p>', status: 'approved', delivery_mode: 'gmail_draft' });
+    w.run('sendApproved');
+    expect(w.legacySent).toHaveLength(1);
+  });
+});
+
+describe('bridgeCheck', () => {
+  const lines = (w: World) => String(w.run('bridgeCheck'));
+  it('says OK when everything is in place, and counts what it made', () => {
+    const w = new World();
+    w.queue();
+    const report = lines(w);
+    expect(report).toMatch(/VERDICT: OK/);
+    expect(report).toContain('Waiting for the bridge before: 1');
+    expect(report).toContain('Waiting for the bridge after: 0');
+    expect(w.drafts.size).toBe(1);
+  });
+  it('names the missing trigger and tells the owner to run install()', () => {
+    const w = new World();
+    w.triggers = ['pullInbox', 'sendApproved'];
+    expect(lines(w)).toMatch(/VERDICT: TRIGGER MISSING: run install\(\)/);
+  });
+  it('names a Script Property that is not set, never its value', () => {
+    const w = new World();
+    delete w.props.TENANT_ID;
+    const report = lines(w);
+    expect(report).toMatch(/VERDICT: SETTINGS MISSING: TENANT_ID/);
+    expect(report).not.toContain('https://db.test');
+    expect(report).not.toMatch(/SUPABASE_SERVICE_KEY\s*[:=]\s*k\b/);
+  });
+  it('says Push.gs is missing, because Drafts.gs calls notify and pushSweep from it', () => {
+    const w = new World(['Code.gs', 'Drafts.gs']);
+    expect(lines(w)).toMatch(/VERDICT: PUSH.GS MISSING/);
+  });
+  it('reports the error when the draft step throws', () => {
+    const w = new World();
+    w.getDraftsFails = true;
+    w.queue();
+    const report = lines(w);
+    expect(report).toMatch(/VERDICT: THE DRAFT STEP FAILS: .*Authorization is required/);
+    expect(errors(w)).toHaveLength(0);
+  });
+  it('reports Supabase being unreachable', () => {
+    const w = new World();
+    w.failGet = () => true;
+    expect(lines(w)).toMatch(/VERDICT: CANNOT READ SUPABASE/);
+  });
+  it('lists triggers by handler name and which functions exist', () => {
+    const report = lines(new World());
+    expect(report).toContain('outboxTick: yes');
+    expect(report).toContain('tickDrafts: yes');
+    expect(report).toContain('syncSheet: no');
+    expect(report).toContain('Trigger outboxTick: yes');
+  });
+});

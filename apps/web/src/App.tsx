@@ -97,6 +97,9 @@ function Login() {
   );
 }
 
+/** Views with their own tab in the phone tab bar. There the tab bar is the way back, so the Back button is hidden on phones. */
+const TAB_VIEWS: string[] = ['pos', 'tracker', 'inbox'];
+
 function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [err, setErr] = useState('');
@@ -189,7 +192,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
           <main id="main" tabIndex={-1} ref={mainRef}>
             {store.mode === 'demo' && <p className="note" style={{ marginBottom: 14 }}>Demo data. Nothing is saved or sent.</p>}
             <SearchBar c={c} inputRef={barRef} />
-            {view !== 'today' && <button className="btn sm backbtn" onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back</button>}
+            {view !== 'today' && <button type="button" className={`btn sm backbtn ${TAB_VIEWS.includes(view) ? 'tabback' : ''}`} onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back</button>}
             {view === 'today' && <Today c={c} />}
             {view === 'pos' && <POs c={c} />}
             {view === 'tracker' && <Tracker c={c} />}

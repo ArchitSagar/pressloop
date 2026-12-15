@@ -1,7 +1,7 @@
 /**
  * PressLoop Gmail bridge. Runs inside the owner's Google account (Apps Script).
- * - outboxTick() (Drafts.gs): makes and sends the Gmail drafts, then calls sendApproved().
- * - sendApproved(): sends emails the owner approved in the app, from this Gmail.
+ * - outboxTick() (Drafts.gs): makes and sends the Gmail drafts, then calls sendApprovedRows().
+ * - sendApprovedRows(): sends emails the owner approved in the app, from this Gmail. sendApproved() is the old trigger name and runs outboxTick().
  * - pullInbox(): saves customer PO PDFs and vendor replies for the app to read.
  * Secrets live in Script Properties, never in this file.
  */
@@ -31,7 +31,17 @@ function rest(method, path, body, extra) {
   return t ? JSON.parse(t) : null;
 }
 
+/**
+ * Entry point of the old 5-minute trigger. When Drafts.gs is installed it runs the whole tick (Gmail drafts, then the
+ * approved emails below) under the same lock as outboxTick, so a bridge whose trigger was never moved to outboxTick
+ * still makes drafts. Without Drafts.gs it only sends the approved emails, as before.
+ */
 function sendApproved() {
+  if (typeof outboxTick === 'function') { outboxTick(); return; }
+  sendApprovedRows();
+}
+
+function sendApprovedRows() {
   var c = CFG();
   var rows = rest('get', '/rest/v1/email_outbox?status=eq.approved&tenant_id=eq.' + c.tenant + '&select=id,to_email,subject,body_html&limit=20');
   rows.forEach(function (r) {

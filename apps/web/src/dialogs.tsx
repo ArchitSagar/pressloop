@@ -327,7 +327,7 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
   const mk = (k: 'carton' | 'label') => cur.steps[k].map((n) => ({ orig: n, name: n }));
   const [sc, setSc] = useState(mk('carton')), [sl, setSl] = useState(mk('label'));
   const [err, setErr] = useState('');
-  const titles = { reminders: 'Reminder rules', customer: 'Customer emails', email: 'Vendor email subjects', steps: 'Production steps' };
+  const titles = { reminders: 'Reminder rules', customer: 'Customer emails', email: 'Vendor emails', steps: 'Production steps' };
   const save = () => {
     const next = { ...cur, reminders: { ...cur.reminders }, customer: { ...cur.customer }, email: { ...cur.email }, steps: { ...cur.steps } };
     const renames: { kind: 'carton' | 'label'; from: string; to: string }[] = [];

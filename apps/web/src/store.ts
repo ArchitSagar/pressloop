@@ -1,4 +1,4 @@
-import type { OutboxStatus, ParsedPo } from '@pressloop/core';
+import type { BridgeFacts, OutboxStatus, ParsedPo } from '@pressloop/core';
 
 export type Kind = 'box' | 'label';
 export type Stage = 'new' | 'quote_pending' | 'awarded' | 'in_production' | 'dispatched';
@@ -53,6 +53,8 @@ export interface OutboxView {
   to: string;
   subject: string;
   html: string;
+  /** UTC instant the email was queued, used to notice a draft the bridge never picked up */
+  createdAtIso?: string;
   /** the change has not reached Gmail yet (the bridge runs every 5 minutes) */
   pendingSync: boolean;
   /** the app's version when Gmail was edited too */
@@ -90,6 +92,8 @@ export interface Snapshot {
   usualByCode: Record<string, string>;
   /** emails kept as Gmail drafts: open ones, and those sent in the last week */
   outbox?: OutboxView[];
+  /** last heartbeat and last failure of the Gmail bridge; absent in demo */
+  bridge?: BridgeFacts;
 }
 
 export interface ImportRow {

@@ -1,9 +1,9 @@
--- RLS and rule check for migrations 09 (push), 10 (Gmail drafts) and 11 (vendor step links).
+-- RLS and rule check for migrations 09 (push), 10 (Gmail drafts), 11 (vendor step links) and 12 (vendor lookup stepper).
 -- Run against the live TEST project with the SQL editor or psql as the postgres role:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tools/rls-check.sql
 -- Everything runs inside one transaction that is rolled back at the end, so no row remains.
 -- Every check prints "PASS <name>". A failed check stops the script with "FAIL <name>".
--- It needs migrations 01 to 11 applied. It creates its own tenants and users inside the transaction.
+-- It needs migrations 01 to 12 applied. It creates its own tenants and users inside the transaction.
 begin;
 
 create temp table results (name text);
@@ -187,6 +187,24 @@ select pg_temp.eq('a session link is not spent', (select (used_at is null)::text
 select pg_temp.eq('a session link replay changes nothing', vendor_step_commit(pg_temp.h('sess'), 'a7000000-0000-0000-0000-000000000001', 'Printed')->>'status', 'already_done');
 select pg_temp.eq('labels can only tick printing', vendor_step_commit(pg_temp.h('dispatch'), 'a7000000-0000-0000-0000-000000000003', 'Dispatch')->>'status', 'step_not_allowed');
 select pg_temp.eq('label printing is recorded', vendor_step_commit(pg_temp.h('lbl'), 'a7000000-0000-0000-0000-000000000003', 'Printed')->>'status', 'recorded');
+reset role;
+
+-- migration 12: the lookup also returns each item's done dates for the vendor page stepper
+insert into customers (id, tenant_id, key, name, parser) values ('b4000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-00000000000b', 'bcust', 'TENANT B SECRET CUSTOMER', 'p');
+insert into items (id, tenant_id, customer_id, code, type, description) values ('b5000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-00000000000b', 'b4000000-0000-0000-0000-000000000001', 'BPIC1', 'carton', 'Tenant B carton');
+insert into purchase_orders (id, tenant_id, customer_id, po_number, po_date) values ('b6000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-00000000000b', 'b4000000-0000-0000-0000-000000000001', 'PO-RLS-B', current_date);
+insert into po_items (id, tenant_id, po_id, item_id, sr_no, qty, po_rate, stage, assigned_vendor_id) values
+  ('b7000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-00000000000b', 'b6000000-0000-0000-0000-000000000001', 'b5000000-0000-0000-0000-000000000001', 1, 100, 99.75, 'in_production', 'b3000000-0000-0000-0000-000000000001');
+insert into item_steps (tenant_id, po_item_id, step, done_at, done_by) values ('b0000000-0000-0000-0000-00000000000b', 'b7000000-0000-0000-0000-000000000001', 'Paper OK', now(), 'owner');
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+set local role service_role;
+select pg_temp.eq('lookup gives the India date for each done step', vendor_step_lookup(pg_temp.h('sess'))->'items'->0->'doneOn'->>'Paper OK', (now() at time zone 'Asia/Kolkata')::date::text);
+select pg_temp.eq('lookup lists every done step of the item and no other', (select string_agg(k, ',' order by k) from jsonb_object_keys(vendor_step_lookup(pg_temp.h('sess'))->'items'->0->'doneOn') k), 'Paper OK,Printed');
+select pg_temp.eq('an item with nothing done has an empty doneOn', (vendor_step_lookup(pg_temp.h('sess'))->'items'->1->'doneOn')::text, '{}');
+select pg_temp.eq('a label item lists its own done step only', vendor_step_lookup(pg_temp.h('lbl'))->'items'->0->'doneOn'->>'Printed', (now() at time zone 'Asia/Kolkata')::date::text);
+select pg_temp.eq('a single-step link still returns only its own item', jsonb_array_length(vendor_step_lookup(pg_temp.h('lbl'))->'items')::text, '1');
+select pg_temp.eq('lookup never shows another tenant''s item, dates or customer', (position('BPIC1' in vendor_step_lookup(pg_temp.h('sess'))::text) + position('TENANT B' in vendor_step_lookup(pg_temp.h('sess'))::text) + position('99.75' in vendor_step_lookup(pg_temp.h('sess'))::text))::text, '0');
+select pg_temp.eq('lookup still never exposes the customer name or rates', (position('SECRET CUSTOMER' in vendor_step_lookup(pg_temp.h('sess'))::text) + position('12.5' in vendor_step_lookup(pg_temp.h('sess'))::text) + position('rate' in lower(vendor_step_lookup(pg_temp.h('sess'))::text)))::text, '0');
 reset role;
 
 -- expiry and stage rules, using the table owner to age a token

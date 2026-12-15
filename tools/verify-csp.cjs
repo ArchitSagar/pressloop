@@ -9,6 +9,25 @@ const base = process.argv[2] || 'http://localhost:4175';
 let failed = 0;
 const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`); };
 
+// Makes a tracker email for the first vendor with an email address, then opens it from the Today list.
+async function openDraftPreview(page) {
+  await page.goto(base + '/?demo#vendors');
+  await page.waitForSelector('h1');
+  const send = page.getByRole('button', { name: /tracker/i }).first();
+  if (!(await send.count())) return false;
+  await send.click();
+  const make = page.getByRole('button', { name: /Make Gmail draft/ });
+  await make.waitFor({ timeout: 5000 }).catch(() => undefined);
+  if (!(await make.count()) || (await make.isDisabled())) return false;
+  await make.click();
+  await page.goto(base + '/?demo#today').catch(() => undefined);
+  const row = page.locator('.obx-list button, .obx-list a').first();
+  await row.waitFor({ timeout: 5000 }).catch(() => undefined);
+  if (!(await row.count())) return false;
+  await row.click();
+  return (await page.locator('iframe.obx-prev').count()) > 0;
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chromium' }); // new headless mode, which ships the PDF viewer
   const ctx = await browser.newContext();
@@ -24,7 +43,7 @@ const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(`${ok 
 
   const res = await page.goto(base + '/?demo');
   const h = res.headers();
-  check('CSP header present with the required directives', ['default-src \'self\'', 'script-src \'self\'', 'object-src \'none\'', 'base-uri \'none\'', 'frame-ancestors \'none\'', 'form-action \'self\''].every((d) => (h['content-security-policy'] || '').includes(d)));
+  check('CSP header present with the required directives', ['default-src \'self\'', 'script-src \'self\'', 'object-src \'none\'', 'base-uri \'none\'', 'frame-ancestors \'self\'', 'form-action \'self\''].every((d) => (h['content-security-policy'] || '').includes(d)));
   check('nosniff, referrer policy, HSTS and permissions policy are set', h['x-content-type-options'] === 'nosniff' && h['referrer-policy'] === 'strict-origin-when-cross-origin' && /max-age=\d+/.test(h['strict-transport-security'] || '') && !!h['permissions-policy']);
   const vendor = await page.request.get(base + '/v/AAAAAAAAAAAAAAAAAAAAAA');
   check('vendor page is no-store with Referrer-Policy exactly no-referrer', vendor.headers()['referrer-policy'] === 'no-referrer' && vendor.headers()['cache-control'] === 'no-store', vendor.headers()['referrer-policy']);
@@ -45,6 +64,30 @@ const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(`${ok 
   await page.waitForTimeout(800);
   console.log('      frames:', page.frames().map((f) => f.url().slice(0, 60)).join(' | '));
   check('PDF frame navigated to the blob without a violation', page.frames().some((f) => f.url().startsWith('blob:') || f.url().includes('pdf')));
+
+  // Gmail draft review dialog: the sandboxed srcdoc preview must render the email under frame-src 'self' blob: and frame-ancestors
+  await page.goto(base + '/?demo#today');
+  await page.waitForSelector('h1');
+  const mark = violations.length;
+  await page.goto(base + '/?demo#vendors');
+  await page.waitForSelector('h1');
+  await page.setViewportSize({ width: 360, height: 780 });
+  const opened = await openDraftPreview(page);
+  check('a Gmail draft review dialog opens in demo', opened);
+  if (opened) {
+    const frame = page.locator('iframe.obx-prev');
+    await frame.waitFor();
+    const handle = await frame.elementHandle();
+    const inner = await handle.contentFrame();
+    await page.waitForTimeout(600);
+    const text = inner ? (await inner.evaluate(() => document.body.innerText)).trim() : '';
+    check('email preview body is not empty', text.length > 20, `${text.length} chars`);
+    const fit = inner ? await inner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1) : false;
+    check('email preview fits a 360px phone without sideways scroll', fit);
+    const blocked = violations.slice(mark).filter((v) => /frame-ancestors|frame-src/.test(v));
+    check('no frame CSP violation from the preview', blocked.length === 0, blocked.join(' | '));
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // Vendor confirm page in demo mode
   await page.goto(base + '/v/AAAAAAAAAAAAAAAAAAAAAA?demo');

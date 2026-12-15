@@ -63,17 +63,28 @@ export function Stepper({ j, mode, m }: { j: Job; mode: 'compact' | 'full'; m: M
 
 export const whoTxt = (j: Job) => (j.who === 'you' ? 'You' : j.who === 'biodeal' ? 'Biodeal' : j.who === 'hold' ? 'On hold' : j.who === 'done' ? 'Done' : 'Vendor');
 
+/** Name of the step a job is on now, for the card header. */
+export function nowStep(j: Job, m: Model): string {
+  const vend = m.vname(j.open[0]?.vendor ?? j.items[0]?.vendor ?? null) || 'vendor';
+  const nm = stepNames(j.kind, vend);
+  return j.who === 'done' ? 'Done' : nm[j.step] ?? '';
+}
+
 export function PoCard({ p, m, onOpen }: { p: PoInfo; m: Model; onOpen: (id: string) => void }) {
   return (
-    <button className="pocard" onClick={() => onOpen(p.id)}>
-      <div className="h"><b>{p.id}</b><PoPill p={p} /></div>
-      <div className="mut">{p.items.length} items · due {fmt(p.due)}{p.est ? ' (estimated)' : ' (from PO)'}</div>
-      {p.jobs.filter((j) => j.who !== 'done' || p.st === 'done').map((j) => (
-        <div className="job" key={j.key}>
-          <div className="jt"><b>{KN[j.kind]}</b><span className="mut">{j.msg}</span></div>
-          <Stepper j={j} mode="compact" m={m} />
-        </div>
-      ))}
+    <button type="button" className="pocard" onClick={() => onOpen(p.id)}>
+      <span className="h"><b>{p.id}</b><PoPill p={p} /></span>
+      <span className="pc-meta mut tn">{p.items.length} items · due {fmt(p.due)}{p.est ? ' (est.)' : ''}</span>
+      {p.jobs.filter((j) => j.who !== 'done' || p.st === 'done').map((j) => {
+        const stuck = j.late > 0 || j.who === 'hold';
+        return (
+          <span className="job" key={j.key}>
+            <span className="jt"><b>{KN[j.kind]}</b><span className={`jnow ${stuck ? 'stuck' : ''}`}>{stuck && <AlertTriangle size={13} aria-hidden="true" />}{nowStep(j, m)}</span></span>
+            <Stepper j={j} mode="compact" m={m} />
+            <span className="jmsg mut">{j.msg}</span>
+          </span>
+        );
+      })}
     </button>
   );
 }
@@ -162,6 +173,28 @@ export function PageSkeleton() {
       <span className="sk sk-s" aria-hidden="true" />
       {[0, 1, 2, 3, 4].map((n) => <span key={n} className="sk sk-row" aria-hidden="true" />)}
     </div>
+  );
+}
+
+/**
+ * Dialog (a bottom sheet on phones) whose footer buttons also play the exit. foot gets close(after): the sheet leaves,
+ * then after runs. Close, Esc and backdrop click close without running anything.
+ */
+export function Sheet({ title, children, foot, onClose }: { title: string; children: ReactNode; foot: (close: (after?: () => void) => void) => ReactNode; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const close = useCallback((after?: () => void) => exitThen(ref.current, () => { after?.(); onClose(); }), [onClose]);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+    d.querySelector<HTMLElement>('input:checked, input, button')?.focus();
+  }, []);
+  return (
+    <dialog ref={ref} className="fsheet" aria-labelledby="sht" onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
+      <div className="bs-grab" aria-hidden="true" />
+      <div className="dh"><h2 id="sht">{title}</h2><button type="button" className="ib" aria-label="Close" onClick={() => close()}><X size={20} aria-hidden="true" /></button></div>
+      <div className="db">{children}</div>
+      <div className="df">{foot(close)}</div>
+    </dialog>
   );
 }
 

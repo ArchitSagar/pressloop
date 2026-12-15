@@ -1,6 +1,7 @@
+import { DraftStuckHint } from './bridgeStatus';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ExternalLink, MessageCircle, Mail, RotateCcw, Send as SendIcon, Share2, Trash2, Undo2, Check, X } from 'lucide-react';
-import { canEditOutbox, normalizePhone, whatsappText, whatsappUrl, type OutboxStatus } from '@pressloop/core';
+import { canEditOutbox, normalizePhone, previewDocument, whatsappText, whatsappUrl, type OutboxStatus } from '@pressloop/core';
 import type { Ctx } from './ctx';
 import { fmt } from './model';
 import { businessName } from './settings';
@@ -71,6 +72,7 @@ export function OutboxD({ c, id }: { c: Ctx; id: string }) {
     <Dlg title={`Email to ${o.to}`} onClose={() => c.dlg(null)} foot={foot}>
       <p><Pill cls={info.pill}>{info.label}</Pill></p>
       {(info.hint || o.pendingSync) && <p className="mut">{info.hint || 'Updating Gmail, up to 5 minutes.'}</p>}
+      <DraftStuckHint o={o} />
       {o.error && <p className="flag" role="alert">{o.error}</p>}
       {o.status !== 'sent' && o.status !== 'draft_requested' && <p><a className="link" href={o.gmailUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Open in Gmail<span className="sr"> (opens a new tab)</span></a></p>}
       {o.conflict && (
@@ -91,7 +93,7 @@ export function OutboxD({ c, id }: { c: Ctx; id: string }) {
         </>
       ) : <p className="mut"><b>Subject:</b> {o.subject}</p>}
       <p className="mut sm" id="obprev">Preview of what Gmail holds</p>
-      <iframe className="obx-prev" title="Email preview" sandbox="" srcDoc={o.html} aria-describedby="obprev" />
+      <iframe className="obx-prev" title="Email preview" sandbox="" srcDoc={previewDocument(o.html)} aria-describedby="obprev" />
     </Dlg>
   );
 }

@@ -1,3 +1,4 @@
+import { BridgeStatus } from './bridgeStatus';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight, CheckCircle2, ExternalLink, FileSpreadsheet, LogOut, Mail, Monitor, Moon, Pencil, Plus, Search, Sun, Truck } from 'lucide-react';
 import type { Ctx } from './ctx';
@@ -242,8 +243,10 @@ export function SheetPage({ c }: { c: Ctx }) {
 export function ThemeSwitch() {
   const { pref, set } = useTheme();
   const opts: ['system' | 'light' | 'dark', string, ReactNode][] = [['system', 'System', <Monitor size={18} aria-hidden="true" />], ['light', 'Light', <Sun size={18} aria-hidden="true" />], ['dark', 'Dark', <Moon size={18} aria-hidden="true" />]];
-  return <div className="seg" role="group" aria-label="Theme">{opts.map(([k, l, ic]) => <button key={k} aria-pressed={pref === k} onClick={() => set(k)}>{ic}{l}</button>)}</div>;
+  return <div className="seg seg-ic" role="group" aria-label="Theme">{opts.map(([k, l, ic]) => <button key={k} type="button" aria-pressed={pref === k} title={l} onClick={() => set(k)}>{ic}<span className="seg-l">{l}</span></button>)}</div>;
 }
+
+const EDIT_NAME = { reminders: 'reminders', customer: 'customer emails', email: 'vendor emails', steps: 'production steps' } as const;
 
 export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
   const { snap } = c;
@@ -251,55 +254,65 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
   const vs = snap.allVendors ?? snap.vendors;
   const st = getSettings();
   const pushApi = useMemo(() => (c.store.mode === 'live' && supabase ? createLivePush(supabase) : createDemoPush()), [c.store.mode]);
-  const edit = (section: 'reminders' | 'customer' | 'email' | 'steps') => <button className="btn sm" onClick={() => c.dlg({ t: 'settings', section })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {section}</span></button>;
+  const edit = (section: 'reminders' | 'customer' | 'email' | 'steps') => <button type="button" className="btn sm" onClick={() => c.dlg({ t: 'settings', section })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {EDIT_NAME[section]}</span></button>;
   return (
     <>
-      <h1>Settings</h1><p className="sub">Vendors, reminders, connections and how the app looks.</p>
+      <header className="pagehead"><h1>Settings</h1><p className="sub">Vendors, reminders, emails and how the app looks.</p></header>
 
-      <section className="card"><h2>Appearance</h2><p className="mut">System follows your phone or computer. Saved on this device.</p><ThemeSwitch /></section>
+      <section className="card"><h2>Appearance</h2><p className="mut">System matches your phone or computer. Saved on this device only.</p><ThemeSwitch /></section>
 
       <section className="card" style={{ marginTop: 14 }}><h2>Install on this device</h2><InstallGuide /></section>
 
       <section className="card" style={{ marginTop: 14 }}><h2>Notifications</h2><NotificationSettings api={pushApi} say={c.toast} /></section>
 
       <section className="card" style={{ marginTop: 14 }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}><h2>Vendors</h2><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>
+        <div className="setrow"><h2>Vendors</h2><button type="button" className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>
         <ul className="vlist">{vs.map((v) => (
           <li key={v.key} className={v.active === false ? 'off' : ''}>
             <div className="grow"><b>{v.name}</b> <span className="tag">{v.kind === 'box' ? 'Cartons' : 'Labels'}</span>{v.active === false && <span className="tag warn">Switched off</span>}
               <div className="mut">{v.email || 'No email yet'}{v.kind === 'label' && v.slabs?.length ? ` · ${v.slabs.length} price slab${v.slabs.length === 1 ? '' : 's'}` : ''}</div></div>
-            <button className="btn sm" onClick={() => c.dlg({ t: 'vendorEdit', key: v.key })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {v.name}</span></button>
+            <button type="button" className="btn sm" onClick={() => c.dlg({ t: 'vendorEdit', key: v.key })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {v.name}</span></button>
           </li>))}</ul>
-        <p className="mut sm">Switching a vendor off keeps its history and stops it from getting new quote requests.</p>
+        <p className="mut sm">A switched-off vendor keeps its history but gets no new quote requests.</p>
       </section>
 
       <div className="pocards" style={{ marginTop: 14 }}>
-        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Reminders</h2>{edit('reminders')}</div>
-          <p>Sent by <b>Gmail</b>, from your own account, after you press Send.</p>
-          <p className="mut">A reminder is offered when an item is {st.reminders.graceDays === 0 ? 'past its due date' : `more than ${st.reminders.graceDays} day${st.reminders.graceDays === 1 ? '' : 's'} past its due date`}.</p>
-          <p className="mut">Subject: {st.reminders.vendorSubject} · N items</p>
-          <p><b>Automatic:</b> {st.reminders.auto.mode === 'off' ? 'Off. You send reminders yourself.' : `${st.reminders.auto.mode === 'approve' ? 'Prepared for your approval' : 'Sent without asking'}, ${st.reminders.auto.repeat === 'daily' ? 'every day until fixed' : 'once per late item'}, around ${st.reminders.auto.hour % 12 === 0 ? 12 : st.reminders.auto.hour % 12}:00 ${st.reminders.auto.hour < 12 ? 'am' : 'pm'}.`}</p></section>
-        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Customer emails</h2>{edit('customer')}</div>
-          <p><b>{snap.customerName}</b> is the only customer. PO PDFs are read by the Biodeal parser.</p>
-          <p className="mut">Artwork reminders go to: {st.customer.email || 'no address saved yet'}</p>
-          <p className="mut">Subject: {st.customer.artworkSubject} · N items</p></section>
-        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Vendor email subjects</h2>{edit('email')}</div>
-          <p className="mut">Quote request: {st.email.quoteSubject}</p>
-          <p className="mut">Purchase order: {st.email.poSubject}</p></section>
-        <section className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Production steps</h2>{edit('steps')}</div>
+        <section className="card"><div className="setrow"><h2>Reminders</h2>{edit('reminders')}</div>
+          <p>Sent from your own Gmail, only after you press Send.</p>
+          <dl className="kv">
+            <dt>Offered when</dt><dd>{st.reminders.graceDays === 0 ? 'An item is past its due date' : `An item is more than ${st.reminders.graceDays} day${st.reminders.graceDays === 1 ? '' : 's'} late`}</dd>
+            <dt>Subject</dt><dd>{st.reminders.vendorSubject} · N items</dd>
+            <dt>Automatic</dt><dd>{st.reminders.auto.mode === 'off' ? 'Off. You send them yourself.' : `${st.reminders.auto.mode === 'approve' ? 'Waits for your approval' : 'Sent without asking'}, ${st.reminders.auto.repeat === 'daily' ? 'every day until fixed' : 'once per late item'}, around ${st.reminders.auto.hour % 12 === 0 ? 12 : st.reminders.auto.hour % 12}:00 ${st.reminders.auto.hour < 12 ? 'am' : 'pm'}`}</dd>
+          </dl></section>
+        <section className="card"><div className="setrow"><h2>Customer emails</h2>{edit('customer')}</div>
+          <p>{snap.customerName} is your only customer. Its PO PDFs are read automatically.</p>
+          <dl className="kv">
+            <dt>Artwork to</dt><dd>{st.customer.email || 'No address saved yet'}</dd>
+            <dt>Subject</dt><dd>{st.customer.artworkSubject} · N items</dd>
+          </dl></section>
+        <section className="card"><div className="setrow"><h2>Vendor emails</h2>{edit('email')}</div>
+          <dl className="kv">
+            <dt>Quote request</dt><dd>{st.email.quoteSubject}</dd>
+            <dt>Purchase order</dt><dd>{st.email.poSubject}</dd>
+            <dt>Quote emails</dt><dd>{st.email.gmailDrafts ? 'Made as Gmail drafts. You send each one.' : 'Sent from the app.'}</dd>
+          </dl></section>
+        <section className="card"><div className="setrow"><h2>Production steps</h2>{edit('steps')}</div>
           <p className="mut">Cartons</p><div className="tags">{stepsOf('box').map((s) => <span className="tag" key={s}>{s}</span>)}</div>
           <p className="mut" style={{ marginTop: 10 }}>Labels</p><div className="tags">{stepsOf('label').map((s) => <span className="tag" key={s}>{s}</span>)}</div></section>
         <section className="card"><h2>Connections</h2>
-          <p><Mail size={16} aria-hidden="true" /> <b>Gmail</b> <span className="mut">· connected through your Apps Script bridge, which reads replies and sends approved emails every few minutes.</span></p>
-          <p><FileSpreadsheet size={16} aria-hidden="true" /> <b>Google Sheet</b> <span className="mut">· {sheetOn ? snap.syncText : 'not connected yet'}</span> <button className="link" onClick={() => c.go('sheet')}>Open Progress sheet</button></p></section>
+          <dl className="kv">
+            <dt><Mail size={16} aria-hidden="true" style={{ verticalAlign: '-3px' }} /> Gmail</dt><dd>Linked through your Apps Script bridge. It reads replies and sends the emails you approve, every few minutes.</dd>
+            <dt><FileSpreadsheet size={16} aria-hidden="true" style={{ verticalAlign: '-3px' }} /> Google Sheet</dt><dd>{sheetOn ? snap.syncText : 'Not connected yet'}. <button type="button" className="link" onClick={() => c.go('sheet')}>Open Progress sheet</button></dd>
+          </dl>
+          <BridgeStatus bridge={snap.bridge} /></section>
       </div>
 
       <section className="card" style={{ marginTop: 14 }}><h2>Reminder activity</h2>
-        {snap.reminderLog?.length ? <ul className="plain">{snap.reminderLog.map((l, n) => <li key={n}><Mail size={16} aria-hidden="true" /> <span>{l.text} <span className="mut">· {l.at}</span></span></li>)}</ul> : <p className="mut">No reminders yet. They appear here when sent or prepared.</p>}</section>
+        {snap.reminderLog?.length ? <ul className="plain">{snap.reminderLog.map((l, n) => <li key={n}><Mail size={16} aria-hidden="true" /> <span>{l.text} <span className="mut">· {l.at}</span></span></li>)}</ul> : <p className="mut">No reminders yet. Sent and prepared ones show here.</p>}</section>
 
       <section className="card" style={{ marginTop: 14 }}><h2>Account</h2>
         <p>Signed in as <b>{snap.account || 'demo user'}</b></p>
-        {onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</section>
+        {onSignOut && <button type="button" className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</section>
       <p className="mut sm foot">PressLoop · POs, vendor quotes and delivery tracking for Arjun Print and Pack.</p>
     </>
   );

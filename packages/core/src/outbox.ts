@@ -67,3 +67,62 @@ export const MAX_SENDS_PER_RUN = 20;
 export function massChangeGuard(tracked: number, missing: number): boolean {
   return tracked > GUARD_MAX_TRACKED && missing / tracked > GUARD_MAX_MISSING_SHARE;
 }
+
+// ---- bridge health and the email preview ----
+
+export const DRAFT_STUCK_MINUTES = 10;
+export const BRIDGE_STALE_MINUTES = 15;
+
+/** A draft still waiting for the bridge after DRAFT_STUCK_MINUTES means the bridge is not running or cannot reach Gmail. */
+export function draftStuck(o: { status: OutboxStatus; createdAt: string }, nowMs: number): boolean {
+  const made = Date.parse(o.createdAt);
+  return o.status === 'draft_requested' && Number.isFinite(made) && nowMs - made >= DRAFT_STUCK_MINUTES * 60_000;
+}
+
+export interface BridgeFacts { lastSeenIso: string | null; error: { at: string; where: string; message: string } | null }
+
+/** Reads the bridge's audit rows (newest first) into what Settings shows. Unknown shapes are ignored, never trusted. */
+export function bridgeFacts(rows: { at: string; action: string; detail: unknown }[]): BridgeFacts {
+  const beat = rows.find((r) => r.action === 'bridge_heartbeat');
+  const err = rows.find((r) => r.action === 'bridge.error');
+  const d = (err?.detail ?? {}) as { where?: unknown; message?: unknown };
+  const lastErrorAt = err ? Date.parse(err.at) : NaN;
+  const lastBeatAt = beat ? Date.parse(beat.at) : NaN;
+  const beatOk = (beat?.detail as { ok?: unknown } | undefined)?.ok === true;
+  // A failure that a later successful run followed is history, not a current problem.
+  const current = err && Number.isFinite(lastErrorAt) && !(beatOk && lastBeatAt > lastErrorAt);
+  return {
+    lastSeenIso: beat && Number.isFinite(lastBeatAt) ? beat.at : null,
+    error: current ? { at: err.at, where: typeof d.where === 'string' ? d.where : 'bridge', message: typeof d.message === 'string' ? d.message : 'Unknown error' } : null,
+  };
+}
+
+export interface BridgeAge { state: 'never' | 'ok' | 'stale'; text: string }
+
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+
+/** What Settings says about the bridge, from the time of its last heartbeat. */
+export function bridgeAge(lastSeenIso: string | null, nowMs: number): BridgeAge {
+  const seen = lastSeenIso ? Date.parse(lastSeenIso) : NaN;
+  if (!Number.isFinite(seen)) return { state: 'never', text: 'Never seen. The bridge is not running.' };
+  const minutes = Math.max(0, Math.floor((nowMs - seen) / 60_000));
+  if (minutes < 1) return { state: 'ok', text: 'Last seen just now.' };
+  if (minutes < 60) {
+    return minutes <= BRIDGE_STALE_MINUTES
+      ? { state: 'ok', text: `Last seen ${plural(minutes, 'minute')} ago.` }
+      : { state: 'stale', text: `Last seen ${plural(minutes, 'minute')} ago. It should run every 5 minutes.` };
+  }
+  const ago = minutes < 1440 ? plural(Math.floor(minutes / 60), 'hour') : plural(Math.floor(minutes / 1440), 'day');
+  return { state: 'stale', text: `Last seen ${ago} ago. It should run every 5 minutes.` };
+}
+
+const PREVIEW_CSS = 'html{-webkit-text-size-adjust:100%}body{margin:8px;font:14px/1.45 Arial,Helvetica,sans-serif;color:#111;overflow-wrap:anywhere;word-wrap:break-word}img,table{max-width:100%}img{height:auto}';
+
+/**
+ * The page shown in the sandboxed preview frame. Links open in a new tab: without the base target a tap on a link in
+ * the mail would load the app's own vendor page inside the frame, and the app refuses to be framed.
+ */
+export function previewDocument(bodyHtml: string): string {
+  const body = bodyHtml.trim() ? bodyHtml : '<p>This email has no text yet.</p>';
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base target="_blank"><style>${PREVIEW_CSS}</style></head><body>${body}</body></html>`;
+}

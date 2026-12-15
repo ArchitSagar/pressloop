@@ -50,14 +50,33 @@ export function nextStep(list: string[], done: string[]): string | null {
   return list.find((s) => !done.includes(s)) ?? null;
 }
 
-export interface OpenItem { id: string; code: string; desc: string; qty: number; due: string; kind: ItemKind; doneSteps: string[] }
-export interface TrackerLine { itemId: string; code: string; desc: string; qty: number; due: string; step: string }
+export type StepState = 'done' | 'next' | 'later';
+/** One step of an item as the vendor sees it. `on` is the India date the step was ticked, or null. */
+export interface StepperEntry { name: string; state: StepState; on: string | null }
+
+const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Every step the vendor may see for an item: done ones with their date, the first open one as next, the rest later. */
+export function stepperFor(kind: ItemKind, configured: string[], doneSteps: string[], doneOn: Record<string, string> | undefined): StepperEntry[] {
+  const list = vendorStepsFor(kind, configured);
+  const next = nextStep(list, doneSteps);
+  return list.map((name) => {
+    if (doneSteps.includes(name)) {
+      const on = doneOn?.[name];
+      return { name, state: 'done', on: on && PLAIN_DATE.test(on) ? on : null };
+    }
+    return { name, state: name === next ? 'next' : 'later', on: null };
+  });
+}
+
+export interface OpenItem { id: string; code: string; desc: string; qty: number; due: string; kind: ItemKind; doneSteps: string[]; doneOn?: Record<string, string>; steps?: string[] }
+export interface TrackerLine { itemId: string; code: string; desc: string; qty: number; due: string; step: string; stepper: StepperEntry[] }
 
 /** One line per open item with the step the vendor should tick next. Items with nothing left to tick are left out. */
 export function trackerPlan(items: OpenItem[], configured: (kind: ItemKind) => string[]): TrackerLine[] {
   return items.flatMap((i) => {
     const step = nextStep(vendorStepsFor(i.kind, configured(i.kind)), i.doneSteps);
-    return step ? [{ itemId: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, step }] : [];
+    return step ? [{ itemId: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, step, stepper: stepperFor(i.kind, configured(i.kind), i.doneSteps, i.doneOn) }] : [];
   }).sort((a, b) => a.due.localeCompare(b.due) || a.code.localeCompare(b.code));
 }
 
@@ -82,6 +101,8 @@ export interface ItemFacts {
   inProduction: boolean;
   delivered: boolean;
   doneSteps: string[];
+  /** India date each done step was ticked, step name to YYYY-MM-DD. Only used to draw the stepper. */
+  doneOn?: Record<string, string>;
   /** the tenant's configured steps for this kind of item, in order */
   steps: string[];
 }
@@ -123,15 +144,31 @@ export function tokenFromPath(pathname: string): string | null {
   return m && isWellFormedToken(m[1]) ? m[1] : null;
 }
 
-export interface TrackerEmailItem { code: string; desc: string; qty: number; dueText: string; step: string; url: string }
+export interface TrackerEmailItem { code: string; desc: string; qty: number; dueText: string; step: string; url: string; steps?: StepperEntry[] }
 
 const BUTTON = 'display:block;background:#14532d;color:#ffffff;font:bold 18px Arial,Helvetica,sans-serif;line-height:22px;padding:16px 20px;text-align:center;text-decoration:none;border-radius:8px';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const plainDateText = (iso: string): string => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+
+const STEP_CELL = 'padding:3px 0;font:14px Arial,Helvetica,sans-serif';
+
+/** The stepper as table rows: done with date, the next step as the big link, later steps in grey text. No script, no form. */
+function stepperRows(i: TrackerEmailItem): string {
+  if (!i.steps?.length) return `<tr><td style="padding:0 16px 16px"><a href="${esc(i.url)}" style="${BUTTON}">Tap when done: ${esc(i.step)}</a></td></tr>`;
+  const rows = i.steps.map((s) => {
+    if (s.state === 'done') return `<tr><td style="${STEP_CELL};color:#14532d">&#10003; ${esc(s.name)}${s.on ? ` &middot; ${esc(plainDateText(s.on))}` : ''}</td></tr>`;
+    if (s.state === 'next') return `<tr><td style="padding:6px 0"><a href="${esc(i.url)}" style="${BUTTON}">Tap when done: ${esc(s.name)}</a></td></tr>`;
+    return `<tr><td style="${STEP_CELL};color:#9a9a9a">&#9675; ${esc(s.name)}</td></tr>`;
+  }).join('');
+  return `<tr><td style="padding:0 16px 14px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows}</table></td></tr>`;
+}
 
 /** Mail-safe HTML: tables and inline styles only, no forms, scripts or images. Shows no customer name and no rates. */
 export function trackerEmailHtml(vendorName: string, company: string, items: TrackerEmailItem[]): string {
   const cards = items.map((i) => `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #bbbbbb;border-radius:8px;margin:0 0 14px"><tr><td style="padding:14px 16px;font:15px Arial,Helvetica,sans-serif;color:#111111">`
     + `<b style="font-size:17px">${esc(i.code)}</b><br>${esc(i.desc)}<br><span style="color:#444444">${esc(i.qty.toLocaleString('en-IN'))} pcs &middot; due ${esc(i.dueText)}</span></td></tr>`
-    + `<tr><td style="padding:0 16px 16px"><a href="${esc(i.url)}" style="${BUTTON}">Tap when done: ${esc(i.step)}</a></td></tr></table>`).join('');
+    + `${stepperRows(i)}</table>`).join('');
   return `<div style="font:15px Arial,Helvetica,sans-serif;color:#111111;max-width:560px"><p>Hello ${esc(vendorName)},</p>`
     + `<p>These are your open jobs with ${esc(company)}. When a step is finished, tap its button. You will be asked to confirm once. The date is recorded automatically.</p>${cards}`
     + `<p style="color:#444444;font-size:13px">Each button works once and stops working after ${TOKEN_TTL_DAYS} days. If a button says the link has finished, reply to this email and we will send a new one.</p></div>`;
@@ -198,7 +235,10 @@ function view(found: LookupResult, nowMs: number): ApiResponse {
     .map((i) => {
       const step = token.kind === 'step' ? token.step : nextStep(vendorStepsFor(i.kind, i.steps), i.doneSteps);
       const decision = step ? decideConfirm(token, i, { itemId: i.id, step }, nowMs) : null;
-      return { itemId: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, step, state: step ? (decision?.ok ? 'ready' : REFUSAL_STATE[decision!.reason]) : 'all_done' };
+      return {
+        itemId: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, step, steps: stepperFor(i.kind, i.steps, i.doneSteps, i.doneOn),
+        state: step ? (decision?.ok ? 'ready' : REFUSAL_STATE[decision!.reason]) : 'all_done',
+      };
     });
   if (token.kind === 'step') {
     const only = rows[0];
