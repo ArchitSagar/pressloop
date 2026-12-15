@@ -81,9 +81,10 @@ export function createDemoStore(): Store {
       const lines = openFor(vendorKey);
       if (!lines.length) throw new Error('This vendor has no open items to track.');
       const vendor = vendors.find((v) => v.key === vendorKey)!;
-      const made = lines.map((l) => ({ l, token: generateToken() }));
-      for (const m of made) await registerDemoLink(m.token, { kind: 'step', vendorKey, itemId: m.l.itemId, step: m.l.step, expiresAtMs: Date.parse(expiryFrom(Date.now())), usedAtMs: null });
-      addOut('other', { vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html: trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.l.code, desc: m.l.desc, qty: m.l.qty, dueText: fmt(m.l.due), step: m.l.step, steps: m.l.stepper, url: vendorLink(origin, m.token) }))) });
+      const token = generateToken();
+      await registerDemoLink(token, { kind: 'session', vendorKey, itemId: null, step: null, expiresAtMs: Date.parse(expiryFrom(Date.now())), usedAtMs: null });
+      const url = vendorLink(origin, token);
+      addOut('other', { vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html: trackerEmailHtml(vendor.name, businessName, lines.map((l) => ({ code: l.code, desc: l.desc, qty: l.qty, dueText: fmt(l.due), step: l.step, steps: l.stepper, url }))) });
       return lines.length;
     },
     async createVendorSession(vendorKey, origin) {

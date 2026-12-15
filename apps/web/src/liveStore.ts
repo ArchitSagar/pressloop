@@ -304,12 +304,12 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const vs = await vendorRows();
       const vendor = vs.find((v) => v.id === vid)!;
       if (!vendor.email) throw new Error('Add this vendor\'s email address first (Settings, Vendors).');
-      const made = await Promise.all(lines.map(async (l) => ({ line: l, token: generateToken() })));
-      // Tokens first: if the mail could not be saved, unused links are harmless. A mail with dead links would not be.
-      await insertTokens(await Promise.all(made.map(async (m) => ({
-        tenant_id: tenantId, token_hash: await hashToken(m.token), kind: 'step', vendor_id: vid, item_id: m.line.itemId, step: m.line.step, expires_at: expiryFrom(Date.now()),
-      }))));
-      const html = trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.line.code, desc: m.line.desc, qty: m.line.qty, dueText: fmt(m.line.due), step: m.line.step, steps: m.line.stepper, url: vendorLink(origin, m.token) })));
+      // One link per vendor (a session token): it lists every open item, each with its own Confirm, and stays valid for 14 days.
+      const token = generateToken();
+      // The token goes in first: if the mail could not be saved, an unused link is harmless. A mail with a dead link would not be.
+      await insertTokens([{ tenant_id: tenantId, token_hash: await hashToken(token), kind: 'session', vendor_id: vid, expires_at: expiryFrom(Date.now()) }]);
+      const url = vendorLink(origin, token);
+      const html = trackerEmailHtml(vendor.name, businessName, lines.map((l) => ({ code: l.code, desc: l.desc, qty: l.qty, dueText: fmt(l.due), step: l.step, steps: l.stepper, url })));
       await queueMany('other', [{ vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html }], false, true, { tracker: vendorKey });
       await audit('tracker.drafted', 'vendors', vid, { items: lines.length });
       return lines.length;

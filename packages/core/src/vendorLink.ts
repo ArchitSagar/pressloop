@@ -170,8 +170,8 @@ export function trackerEmailHtml(vendorName: string, company: string, items: Tra
     + `<b style="font-size:17px">${esc(i.code)}</b><br>${esc(i.desc)}<br><span style="color:#444444">${esc(i.qty.toLocaleString('en-IN'))} pcs &middot; due ${esc(i.dueText)}</span></td></tr>`
     + `${stepperRows(i)}</table>`).join('');
   return `<div style="font:15px Arial,Helvetica,sans-serif;color:#111111;max-width:560px"><p>Hello ${esc(vendorName)},</p>`
-    + `<p>These are your open jobs with ${esc(company)}. When a step is finished, tap its button. You will be asked to confirm once. The date is recorded automatically.</p>${cards}`
-    + `<p style="color:#444444;font-size:13px">Each button works once and stops working after ${TOKEN_TTL_DAYS} days. If a button says the link has finished, reply to this email and we will send a new one.</p></div>`;
+    + `<p>These are your open jobs with ${esc(company)}. When a step is finished, tap its button, then press Confirm. The date is recorded automatically.</p>${cards}`
+    + `<p style="color:#444444;font-size:13px">The buttons open your list of jobs. The link works for ${TOKEN_TTL_DAYS} days, so you can come back after each step. If it has stopped working, reply to this email and we will send a new one.</p></div>`;
 }
 
 /** Digits with country code, or null when it cannot be a mobile number. A bare 10-digit number is taken as Indian. */
