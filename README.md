@@ -2,6 +2,8 @@
 
 Purchase-order to vendor-quote to delivery tracking for print and pack businesses.
 
+See [docs/TEAM.md](docs/TEAM.md) for the agent team and definition of done.
+
 ## Layout
 - `packages/core` TypeScript domain logic: PO parser (one plug-in per customer format), carton award rule, label slabs, vendor reply reader, delay maths.
 - `config/tenants/*.json` everything client-specific: customer, vendors, item code rules, slabs, steps, email templates.
