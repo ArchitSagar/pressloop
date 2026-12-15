@@ -67,3 +67,5 @@ Each device has its own switches (Settings, Notifications). The function skips a
 
 ## Not verified live (as of this change)
 Deploy of the function, the migration on the real project, a real push through FCM or Apple, and the iOS flow. Unit tests and a Chromium service worker test cover the logic and the worker; they do not replace step 8.
+
+Build marker: push keys configured.
