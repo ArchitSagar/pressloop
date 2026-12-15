@@ -39,7 +39,16 @@ function installSheetSync() {
   ScriptApp.newTrigger('syncSheet').timeBased().everyMinutes(10).create();
 }
 
-function syncSheet() {
+/** Only one run at a time: the trigger sync and a repair must never overlap, or one overwrites the other's work. */
+function withSheetLock(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(150000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function syncSheet() { withSheetLock(syncSheetNow); }
+
+function syncSheetNow() {
   var c = CFG();
   var H = {};
   SYNC_HEAD.forEach(function (h, i) { H[h] = i; });
@@ -158,7 +167,9 @@ function syncSheet() {
  * Puts each item's expected date back to the last date set in the app (or the PO's original date), then clears the
  * Expected delivery column in the sheet so the next sync refills it from the app. Run once by hand.
  */
-function repairDates() {
+function repairDates() { withSheetLock(repairDatesNow); }
+
+function repairDatesNow() {
   var c = CFG();
   var ss = progressBook();
   var items = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&select=id,expected_delivery,original_delivery&limit=3000') || [];
@@ -184,5 +195,5 @@ function repairDates() {
     });
   }
   rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, action: 'sheet.repaired', entity: 'sheet', detail: { restored: fixed } });
-  syncSheet();
+  syncSheetNow();
 }
