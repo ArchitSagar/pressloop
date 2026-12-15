@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Info, PauseCircle, X } from 'lucide-react';
 import { fmt, KN, stepNames, type Job, type Model, type PoInfo } from './model';
 import type { UItem } from './store';
@@ -90,6 +90,63 @@ export function Dlg({ title, children, foot, onClose }: { title: string; childre
       <div className="dh"><h2 id="dlgt" tabIndex={-1}>{title}</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
       <div className="db">{children}</div>
       <div className="df">{foot}</div>
+    </dialog>
+  );
+}
+
+const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** A number that counts to its new value in 220 ms. Tabular figures keep the width steady. */
+export function Num({ n }: { n: number }) {
+  const [v, setV] = useState(() => (still() ? n : 0));
+  const from = useRef(v);
+  useEffect(() => {
+    const a = from.current;
+    if (still() || a === n) { setV(n); from.current = n; return; }
+    let raf = 0; const t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / 220);
+      setV(Math.round(a + (n - a) * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf = requestAnimationFrame(tick); else from.current = n;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [n]);
+  return <>{v}</>;
+}
+
+/** Placeholder lines while something loads. Screen readers hear the label once. */
+export function Skeleton({ label = 'Loading', lines = 3 }: { label?: string; lines?: number }) {
+  return (
+    <div className="skel" role="status" aria-live="polite">
+      <span className="sr">{label}…</span>
+      {Array.from({ length: lines }, (_, n) => <span key={n} className="sk" aria-hidden="true" style={{ width: `${[92, 76, 84, 58, 70][n % 5]}%` }} />)}
+    </div>
+  );
+}
+
+/** Whole-page placeholder for the first load. */
+export function PageSkeleton() {
+  return (
+    <div className="pgskel" role="status" aria-live="polite">
+      <span className="sr">Loading PressLoop…</span>
+      <span className="sk sk-h" aria-hidden="true" />
+      <span className="sk sk-s" aria-hidden="true" />
+      {[0, 1, 2, 3, 4].map((n) => <span key={n} className="sk sk-row" aria-hidden="true" />)}
+    </div>
+  );
+}
+
+/** Bottom sheet on phones for the sections that do not fit in the tab bar. */
+export function MoreSheet({ items, current, onPick, onClose }: { items: [string, string, ReactNode][]; current: string; onPick: (k: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); d.querySelector<HTMLElement>('a')?.focus(); }, []);
+  return (
+    <dialog ref={ref} className="bsheet" aria-labelledby="moret" onClose={onClose} onCancel={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="bs-grab" aria-hidden="true" />
+      <div className="dh"><h2 id="moret">More</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
+      <nav aria-label="More sections"><ul className="bs-list">{items.map(([k, l, ic]) => (
+        <li key={k}><a href={`#${k}`} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); onPick(k); }}><span aria-hidden="true">{ic}</span>{l}</a></li>))}</ul></nav>
     </dialog>
   );
 }

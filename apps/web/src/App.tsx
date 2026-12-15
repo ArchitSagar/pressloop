@@ -7,11 +7,15 @@ import type { Ctx, DlgState, Flt, TkFlt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
-import { ArrowLeft, Search as SearchIcon, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
+import { ArrowLeft, Search as SearchIcon, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Ellipsis, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
 import { Inbox, POs, PoPage, Today, Vendors } from './views';
 import { Insights, SheetPage, Settings } from './pages';
 import { useTheme } from './theme';
 import { GlobalSearch, SearchBar } from './search';
+import { MoreSheet, PageSkeleton } from './ui';
+
+/** Sections that sit behind More in the phone tab bar, so the bar keeps five tabs. */
+const MORE: View[] = ['sheet', 'vendors', 'insights', 'settings'];
 
 const NAV: [View, string, ReactNode][] = [
   ['today', 'Today', <CalendarCheck size={20} />], ['pos', 'POs', <FileText size={20} />], ['tracker', 'Tracker', <ListChecks size={20} />], ['sheet', 'Sheet', <Table2 size={20} />],
@@ -83,6 +87,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [tf, setTf] = useState<TkFlt>({ q: '', type: 'all', st: 'open', vendor: 'all', stuck: '' });
   const theme = useTheme();
   const [searching, setSearching] = useState(false);
+  const [more, setMore] = useState(false);
   const barRef = useRef<HTMLInputElement>(null);
   useEffect(() => { const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (matchMedia('(min-width: 821px)').matches && barRef.current) barRef.current.focus(); else setSearching(true); } }; addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
   const [toast, setToast] = useState('');
@@ -112,7 +117,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
 
   const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
   if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</div></div>;
-  if (!snap || !m) return <div className="login"><p className="mut">Loading…</p></div>;
+  if (!snap || !m) return <PageSkeleton />;
 
   const c: Ctx = { snap, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId, tf, setTf };
   const newPos = snap.inbox.filter((x) => x.kind === 'po').length;
@@ -120,10 +125,11 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const nav = (
     <>
       {NAV.map(([k, l, ic]) => (
-        <a key={k} href={`#${k}`} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>
+        <a key={k} href={`#${k}`} className={MORE.includes(k) ? 'only-desk' : undefined} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>
           <span aria-hidden="true">{ic}</span>{k === 'sheet' ? <><span className="only-desk-i">Progress sheet</span><span className="only-mob-i">Sheet</span></> : l}{k === 'inbox' && newPos > 0 && <span className="badge">{newPos}<span className="sr"> new</span></span>}
         </a>))}
       <a className="only-desk" href="#settings" aria-current={view === 'settings' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go('settings'); }}><span aria-hidden="true"><SettingsIcon size={20} /></span>Settings</a>
+      <button type="button" className={`only-mob navmore ${MORE.includes(current) ? 'cur' : ''}`} aria-haspopup="dialog" aria-expanded={more} onClick={() => setMore(true)}><span aria-hidden="true"><Ellipsis size={20} /></span>More{MORE.includes(current) && <span className="sr"> (current section inside)</span>}</button>
     </>
   );
   return (
@@ -159,6 +165,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
       {toast && <div id="toast" className="on" role="status"><span>{toast}</span></div>}
       <Dialogs c={c} d={dlg} />
       {searching && <GlobalSearch c={c} onClose={() => setSearching(false)} />}
+      {more && <MoreSheet current={current} onClose={() => setMore(false)} onPick={(k) => { setMore(false); go(k as View); }}
+        items={[['sheet', 'Progress sheet', <Table2 size={20} />], ['vendors', 'Vendors', <Truck size={20} />], ['insights', 'Insights', <BarChart3 size={20} />], ['settings', 'Settings', <SettingsIcon size={20} />]]} />}
     </>
   );
 }
@@ -180,10 +188,10 @@ export function App() {
     createLiveStore(supabase!).then(setStore).catch((e) => setErr(e.message));
   }, [session, demoForced]);
   if (liveConfigured && !demoForced) {
-    if (session === undefined) return <div className="login"><p className="mut">Loading…</p></div>;
+    if (session === undefined) return <PageSkeleton />;
     if (!session) return <Login />;
     if (err) return <div className="login"><div className="card"><h2>Cannot open your business</h2><p className="errtxt">{err}</p><button className="btn" onClick={() => void supabase!.auth.signOut()}><LogOut size={18} aria-hidden="true" />Sign out</button></div></div>;
   }
-  if (!store) return <div className="login"><p className="mut">Loading…</p></div>;
+  if (!store) return <PageSkeleton />;
   return <Shell store={store} onSignOut={session ? () => void supabase!.auth.signOut() : undefined} />;
 }

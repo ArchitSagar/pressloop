@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Select } from './controls';
+import { Choice, Select } from './controls';
 import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
 import { getSettings } from './settings';
 import { rateProgress } from './model';
-import { isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
+import { daysLate, isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
+import { stuckOf } from './tracker';
 import cfgRaw from '../../../config/tenants/demo.json';
 import type { Ctx } from './ctx';
 import { add, fmt, KN, type Job } from './model';
-import { ItemPill, PoCard, PoPill, Pill, Stepper, whoTxt } from './ui';
+import { Dlg, ItemPill, Num, PoCard, PoPill, Pill, Skeleton, Stepper, whoTxt } from './ui';
 import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
@@ -24,6 +25,108 @@ const bar = (rows: [string, number][], col?: string) => {
     <div className="bar" key={r[0]}><span className="lbl">{r[0]}</span><span className="trk"><span className="fill" style={{ display: 'block', width: `${(r[1] / mx) * 100}%`, background: col }} /></span><span className="n">{r[1]}</span></div>
   ));
 };
+
+/* ---------- Delays: what is late, by how many days, and why ---------- */
+
+const NO_REASON = 'No reason logged';
+export interface LateRow { i: UItem; d: number; reason: string | null; cat: string; stuck: string; vname: string; chase: string | null }
+
+/** Every open, late item with its latest logged reason, worst first. */
+export function lateRows(snap: Ctx['snap'], m: Ctx['m']): LateRow[] {
+  const last = new Map<string, string>();
+  [...snap.slips].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .forEach((s) => { if (s.reason && s.reason !== 'No reason given') last.set(s.po + '|' + s.code, s.reason); });
+  return snap.items.filter((i) => !i.delivered && !i.hold).map((i) => {
+    const d = daysLate(i.due, snap.today);
+    const reason = last.get(i.po + '|' + i.code) ?? null;
+    const cat = reason ? (REASONS.find((r) => reason.startsWith(r)) ?? 'Other') : NO_REASON;
+    const chase = i.artworkMissing ? 'biodeal' : i.vendor;
+    return { i, d, reason, cat, stuck: stuckOf(i), vname: m.vname(i.vendor), chase };
+  }).filter((r) => r.d > 0).sort((a, b) => b.d - a.d || (a.i.po < b.i.po ? -1 : 1));
+}
+
+function ReasonDlg({ c, i, onClose }: { c: Ctx; i: UItem; onClose: () => void }) {
+  const [r, setR] = useState(''), [n, setN] = useState('');
+  const save = () => { onClose(); void c.run(() => c.store.setDue(i.id, i.due, [r, n.trim()].filter(Boolean).join(': ')), `Reason saved for ${i.code}.`); };
+  return (
+    <Dlg title={`Why is ${i.code} late?`} onClose={onClose} foot={<><button className="btn" onClick={onClose}><XI size={18} aria-hidden="true" />Cancel</button><button className="btn pri" disabled={!r} title={r ? undefined : 'Pick a reason first'} onClick={save}><Check size={18} aria-hidden="true" />Save reason</button></>}>
+      <p className="mut">PO {i.po} · due {fmt(i.due)}. The date stays the same.</p>
+      <label id="rsl">Reason</label><Choice label="Reason" value={r} options={REASONS.map((x) => ({ value: x, label: x }))} onChange={setR} />
+      <label htmlFor="rsn">Note (optional)</label><input id="rsn" type="text" value={n} onChange={(e) => setN(e.target.value)} placeholder="For example: board shortage at the mill" />
+    </Dlg>
+  );
+}
+
+function Delays({ c }: { c: Ctx }) {
+  const { snap, m } = c;
+  const all = useMemo(() => lateRows(snap, m), [snap, m]);
+  const [kind, setKind] = useState<'all' | 'box' | 'label'>('all');
+  const [vendor, setVendor] = useState('all');
+  const [reason, setReason] = useState('all');
+  const [more, setMore] = useState(false);
+  const [why, setWhy] = useState<UItem | null>(null);
+  const rows = all.filter((r) => (kind === 'all' || r.i.kind === kind) && (vendor === 'all' || r.i.vendor === vendor) && (reason === 'all' || r.cat === reason));
+  const byReason = [...all.reduce((mp, r) => mp.set(r.cat, (mp.get(r.cat) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]);
+  const vendors = [...new Set(all.map((r) => r.i.vendor).filter(Boolean))] as string[];
+  const worst = all[0];
+  const LIMIT = 8;
+  const shown = more ? rows : rows.slice(0, LIMIT);
+  const chip = (v: typeof kind, t: string) => <button key={v} className="chip" aria-pressed={kind === v} onClick={() => setKind(v)}>{t}</button>;
+  if (!all.length) return (
+    <section className="delays" id="delays" aria-labelledby="dlh">
+      <h2 id="dlh" tabIndex={-1}>Delays</h2>
+      <p className="dl-clear"><Check size={18} aria-hidden="true" />Nothing is late today. Every open item is on or before its date.</p>
+    </section>
+  );
+  return (
+    <section className="delays" id="delays" aria-labelledby="dlh">
+      <div className="dl-head">
+        <h2 id="dlh" tabIndex={-1}>Delays</h2>
+        <div className="dl-sum" role="group" aria-label="Delay summary">
+          <div className="dl-stat"><b className="tn late-t"><Num n={all.length} /></b><span>item{all.length === 1 ? '' : 's'} late</span></div>
+          {worst && <div className="dl-stat"><b className="tn"><Num n={worst.d} /><small>d</small></b><span>worst, {worst.i.code}</span></div>}
+          <div className="dl-why"><span className="mut sm">By reason</span>
+            <div className="dl-reasons">{byReason.map(([k, n]) => (
+              <button key={k} className={`rchip ${k === NO_REASON ? 'none' : ''}`} aria-pressed={reason === k} onClick={() => setReason(reason === k ? 'all' : k)}>{k}<b className="tn">{n}</b></button>))}</div>
+          </div>
+        </div>
+      </div>
+      <div className="dl-filters">
+        <div className="filters" role="group" aria-label="Type">{chip('all', 'All')}{chip('box', 'Cartons')}{chip('label', 'Labels')}</div>
+        <div className="dl-sels">
+          <Select label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
+            options={[{ value: 'all', label: 'All vendors' }, ...vendors.map((v) => ({ value: v, label: m.vname(v) }))]} />
+          <Select label="Reason" className="vsel rsel" value={reason} onChange={setReason} icon={<MessageSquareReply size={16} aria-hidden="true" />}
+            options={[{ value: 'all', label: 'All reasons' }, ...byReason.map(([k, n]) => ({ value: k, label: `${k} (${n})` }))]} />
+        </div>
+      </div>
+      {rows.length ? <ol className="dl-list" aria-label="Late items, worst first">
+        {shown.map((r, n) => {
+          const { i } = r;
+          return (
+            <li className="dl-row" key={i.id} style={{ '--i': Math.min(n, 6) } as React.CSSProperties}>
+              <div className="dl-days" aria-label={`${r.d} day${r.d === 1 ? '' : 's'} late`}><b className="tn">{r.d}</b><span>day{r.d === 1 ? '' : 's'} late</span></div>
+              <div className="dl-main">
+                <p className="dl-t"><button className="dl-code" onClick={() => c.go('po', i.po)} aria-label={`Open PO ${i.po} for ${i.code}`}>{i.code}</button><span className="dl-desc">{i.desc}</span></p>
+                <p className="dl-meta tn"><span>{i.po}</span><span>{r.vname || 'No vendor yet'}</span><span>Due {fmt(i.due)}{i.est ? ' (est.)' : ''}</span><span className="dl-kind">{i.kind === 'box' ? 'Carton' : 'Label'}</span></p>
+                <p className="dl-why2"><span className="dl-stuck"><Clock3 size={14} aria-hidden="true" />{r.stuck}</span>
+                  {r.reason ? <span className="dl-rsn">{r.reason}</span>
+                    : <span className="dl-none">{NO_REASON}<button className="link" onClick={() => setWhy(i)}><Plus size={14} aria-hidden="true" />Add reason</button></span>}</p>
+              </div>
+              <div className="dl-act">
+                {r.chase ? <button className="btn sm" onClick={() => c.dlg({ t: 'remind', who: r.chase!, po: r.chase === 'biodeal' ? undefined : i.po })} aria-label={`Chase ${r.chase === 'biodeal' ? 'Biodeal' : r.vname} about ${i.code}`}><BellRing size={16} aria-hidden="true" />Chase {r.chase === 'biodeal' ? 'Biodeal' : 'vendor'}</button>
+                  : <button className="btn sm" onClick={() => c.go('po', i.po)}><ArrowRight size={16} aria-hidden="true" />Open PO</button>}
+                <button className="btn sm" onClick={() => c.dlg({ t: 'date', id: i.id })} aria-label={`Change date for ${i.code}`}><CalendarClock size={16} aria-hidden="true" />Change date</button>
+              </div>
+            </li>
+          );
+        })}
+      </ol> : <p className="dl-clear mut">No late items match these filters. <button className="link" onClick={() => { setKind('all'); setVendor('all'); setReason('all'); }}>Clear filters</button></p>}
+      {rows.length > LIMIT && <button className="btn sm dl-more" onClick={() => setMore(!more)}>{more ? 'Show fewer' : `Show all ${rows.length} late items`}</button>}
+      {why && <ReasonDlg c={c} i={why} onClose={() => setWhy(null)} />}
+    </section>
+  );
+}
 
 export function Today({ c }: { c: Ctx }) {
   const { snap, m } = c;
@@ -60,27 +163,30 @@ export function Today({ c }: { c: Ctx }) {
   const chases = (() => { const g = new Map<string, { w: (typeof snap.waiting)[number]; n: number }>(); snap.waiting.forEach((w) => { const k = w.who + '|' + [...w.ids].sort().join(','); const e = g.get(k); if (e) e.n++; else g.set(k, { w, n: 1 }); }); return [...g.values()]; })();
   return (
     <>
-      <h1>{heading}</h1>
-      <p className="sub">{late.length ? `${late.length} PO${late.length === 1 ? ' is' : 's are'} late${worst ? `, ${worst.id} is the oldest at ${worst.late} days` : ''}.` : 'Nothing is late today.'} {you.length === 0 ? 'Nothing needs a step from you.' : you.length === 1 ? '1 PO needs a step from you.' : `${you.length} POs need a step from you.`}</p>
-      <div className="kpis">
-        <button className="kpi" onClick={() => goto('open')}><b>{op.length}</b><span>Total open POs</span></button>
-        <button className="kpi bad" onClick={() => goto('late')}><b>{late.length}</b><span>POs late</span></button>
-        <button className="kpi warn" onClick={() => goto('soon')}><b>{soon.length}</b><span>Due in next 3 days</span></button>
-        <button className="kpi info" onClick={() => goto('bio')}><b>{bio.length}</b><span>Waiting on Biodeal</span></button>
-        <button className="kpi" onClick={() => goto('you')}><b>{you.length}</b><span>Waiting on you</span></button>
+      <header className="pagehead">
+        <h1>{heading}</h1>
+        <p className="sub">{late.length ? `${late.length} PO${late.length === 1 ? ' is' : 's are'} late${worst ? `, ${worst.id} is the oldest at ${worst.late} days` : ''}.` : 'Nothing is late today.'} {you.length === 0 ? 'Nothing needs a step from you.' : you.length === 1 ? '1 PO needs a step from you.' : `${you.length} POs need a step from you.`}</p>
+      </header>
+      <Delays c={c} />
+      <div className="kpis" role="group" aria-label="Open POs at a glance">
+        <button className="kpi" onClick={() => goto('open')}><b className="tn"><Num n={op.length} /></b><span>Open POs</span></button>
+        <button className="kpi bad" onClick={() => goto('late')}><b className="tn"><Num n={late.length} /></b><span>POs late</span></button>
+        <button className="kpi warn" onClick={() => goto('soon')}><b className="tn"><Num n={soon.length} /></b><span>Due in 3 days</span></button>
+        <button className="kpi" onClick={() => goto('bio')}><b className="tn"><Num n={bio.length} /></b><span>Waiting on Biodeal</span></button>
+        <button className="kpi" onClick={() => goto('you')}><b className="tn"><Num n={you.length} /></b><span>Waiting on you</span></button>
       </div>
-      <section><h2>Do now</h2><div className="stack">
+      <section><h2>Do now</h2><div className="list">
         {todo.length ? todo.slice(0, 9).map((t, k) => (
-          <div className="todo" key={k}><span className={`ic ${t.ic}`} aria-hidden="true">{TODO_ICON[t.e] ?? <Check size={18} />}</span><div className="grow"><p><b>{t.t}</b></p><small>{t.s}</small></div><button className={`btn ${t.primary ? 'pri' : ''}`} onClick={t.run}>{iconFor(t.b)}{t.b}</button></div>
-        )) : <div className="card empty">Nothing needs you right now.</div>}
+          <div className="todo" key={k} style={{ '--i': Math.min(k, 6) } as React.CSSProperties}><span className={`ic ${t.ic}`} aria-hidden="true">{TODO_ICON[t.e] ?? <Check size={18} />}</span><div className="grow"><p><b>{t.t}</b></p><small>{t.s}</small></div><button className={`btn ${t.primary ? 'pri' : ''}`} onClick={t.run}>{iconFor(t.b)}{t.b}</button></div>
+        )) : <p className="empty">Nothing needs you right now.</p>}
       </div></section>
       <section><h2>Waiting for replies</h2>
-        {chases.length ? <div className="stack">{chases.map(({ w, n }) => (
-          <div className="todo" key={w.id}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {n > 1 ? `${n} times, last ${w.at}` : w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}><MessageSquareReply size={18} aria-hidden="true" />Log reply</button>}</div>
-        ))}</div> : <div className="card empty">No open chases. Reminders you send appear here until a vendor replies.</div>}
+        {chases.length ? <div className="list">{chases.map(({ w, n }, k) => (
+          <div className="todo" key={w.id} style={{ '--i': Math.min(k, 6) } as React.CSSProperties}><span className="ic vendor" aria-hidden="true"><Clock3 size={18} /></span><div className="grow"><p><b>{w.who}</b> was chased {n > 1 ? `${n} times, last ${w.at}` : w.at}</p><small>{w.ids.length} item{w.ids.length === 1 ? '' : 's'} · no reply yet</small></div>{w.ids.length > 0 && <button className="btn" onClick={() => c.dlg({ t: 'reply', w })}><MessageSquareReply size={18} aria-hidden="true" />Log reply</button>}</div>
+        ))}</div> : <p className="empty">No open chases. Reminders you send appear here until a vendor replies.</p>}
       </section>
       <section><h2>Due in the next 7 days</h2>
-        {next7.length ? <div className="pocards">{next7.map((p) => <PoCard key={p.id} p={p} m={m} onOpen={(id) => c.go('po', id)} />)}</div> : <div className="card empty">No POs due this week.</div>}
+        {next7.length ? <div className="pocards">{next7.map((p) => <PoCard key={p.id} p={p} m={m} onOpen={(id) => c.go('po', id)} />)}</div> : <p className="empty">No POs due this week.</p>}
       </section>
     </>
   );
@@ -177,7 +283,7 @@ function PoReview({ c, bytes, label, onDone }: { c: Ctx; bytes: Uint8Array; labe
   const url = useMemo(() => URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })), [bytes]);
   useEffect(() => { parsePoPdf(cfg.customer.parser, bytes).then(setPo).catch((e) => setErr(String(e.message ?? e))); return () => URL.revokeObjectURL(url); }, [bytes, url]);
   if (err) return <section className="card"><div className="note"><b>Could not read this PDF.</b> {err}</div></section>;
-  if (!po) return <section className="card"><p className="mut">Reading {label}…</p></section>;
+  if (!po) return <section className="card"><Skeleton label={`Reading ${label}`} lines={4} /></section>;
   const usual = c.snap.usualByCode;
   const rows: ImportRow[] = po.items.map((i) => {
     const kind = classifyItem(i.code, cfg) === 'label' ? 'label' : 'box';
@@ -208,7 +314,7 @@ function MailReview({ c, mail }: { c: Ctx; mail: InboxMail }) {
   const [err, setErr] = useState('');
   useEffect(() => { if (mail.path && c.store.fetchPdf) c.store.fetchPdf(mail.path).then(setBytes).catch((e) => setErr(String(e.message ?? e))); }, [mail.path]); // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <section className="card"><div className="note">Could not open the PDF for {mail.subject}: {err}</div></section>;
-  if (!bytes) return <section className="card"><p className="mut">Opening PDF for {mail.subject}…</p></section>;
+  if (!bytes) return <section className="card"><Skeleton label={`Opening PDF for ${mail.subject}`} lines={4} /></section>;
   return <PoReview c={c} bytes={bytes} label={`From ${mail.from || 'email'}`} onDone={() => void c.store.markInboxDone(mail.id)} />;
 }
 
@@ -310,19 +416,22 @@ export function Vendors({ c }: { c: Ctx }) {
   return (
     <>
       <h1>Vendors</h1><p className="sub">Add or remove carton vendors any time. Labels go to one vendor at a fixed rate.</p>
-      <div className="pocards">{snap.vendors.map((v) => {
+      <ul className="vrows">{snap.vendors.map((v, n) => {
         const its = snap.items.filter((i) => i.vendor === v.key && !i.delivered);
         const pos = new Set(its.map((i) => i.po));
         const lt = its.filter((i) => !i.hold && m.days(i.due) > 0);
         const avg = lt.length ? Math.round(lt.reduce((a, i) => a + m.days(i.due), 0) / lt.length) : 0;
         return (
-          <div className="card" key={v.key}>
-            <div className="row" style={{ justifyContent: 'space-between' }}><h2>{v.name}</h2>{lt.length ? <Pill cls="p-late">{lt.length} late</Pill> : <Pill cls="p-ok">All on time</Pill>}</div>
-            <p className="mut" style={{ margin: '4px 0 10px' }}>{v.email}</p>
-            <p>{pos.size} open PO{pos.size === 1 ? '' : 's'} · {its.reduce((a, i) => a + i.qty, 0).toLocaleString('en-IN')} pcs still to come<br />{lt.length ? `${lt.length} late item${lt.length === 1 ? '' : 's'}, ${avg} day${avg === 1 ? '' : 's'} late on average` : 'Nothing is late'}</p>
-            <div className="row" style={{ marginTop: 10 }}><button className="btn" disabled={!lt.length} title={lt.length ? undefined : 'Nothing is late for this vendor'} onClick={() => c.dlg({ t: 'remind', who: v.key })}><BellRing size={18} aria-hidden="true" />Draft Gmail reminder</button></div>
-          </div>);
-      })}</div>
+          <li className="vrow" key={v.key} style={{ '--i': Math.min(n, 6) } as React.CSSProperties}>
+            <div className="vr-id"><h2>{v.name}</h2><p className="mut vr-mail">{v.email || 'No email yet'} · {v.kind === 'box' ? 'Cartons' : 'Labels'}</p></div>
+            <dl className="vr-stats tn">
+              <div><dt>Open POs</dt><dd>{pos.size}</dd></div>
+              <div><dt>Pieces to come</dt><dd>{its.reduce((a, i) => a + i.qty, 0).toLocaleString('en-IN')}</dd></div>
+              <div><dt>Late</dt><dd className={lt.length ? 'late-t' : ''}>{lt.length ? `${lt.length} · ${avg}d avg` : 'None'}</dd></div>
+            </dl>
+            <div className="vr-act"><button className="btn sm" disabled={!lt.length} title={lt.length ? undefined : 'Nothing is late for this vendor'} onClick={() => c.dlg({ t: 'remind', who: v.key })}><BellRing size={16} aria-hidden="true" />Draft reminder</button></div>
+          </li>);
+      })}</ul>
       <div style={{ marginTop: 16 }}><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>
     </>
   );

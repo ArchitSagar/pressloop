@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Check, Lock, Search, Truck, X } from 'lucide-react';
+import { ArrowRight, Check, Lock, Search, Truck, X } from 'lucide-react';
 import { Select } from './controls';
 import { getSettings } from './settings';
 import type { Ctx } from './ctx';
@@ -78,28 +78,29 @@ export function Tracker({ c }: { c: Ctx }) {
         <Select id="tv" label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
           options={[{ value: 'all', label: 'All vendors' }, ...snap.vendors.map((v) => ({ value: v.key, label: v.name }))]} />
       </div>
+      {st === 'late' && <p className="tolink"><button className="link" onClick={() => { c.go('today'); setTimeout(() => { const el = document.getElementById('delays'); el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el?.querySelector<HTMLElement>('h2')?.focus(); }, 60); }}>See why each item is late, worst first, on Today<ArrowRight size={16} aria-hidden="true" /></button></p>}
       {stuckF && <div className="filters"><button className="chip" aria-pressed="true" onClick={() => setTf({ ...tf, stuck: '' })}>{stuckF}<X size={16} aria-hidden="true" /><span className="sr"> Clear this filter</span></button></div>}
       <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}{shown.some((r) => r.late > 0) ? ` · ${shown.filter((r) => r.late > 0).length} late` : ''}</p>
       {!shown.length && <div className="card empty">No items match. Clear the search or pick another filter.</div>}
-      {<div className="tk">{shown.map((r) => <TrackCard key={r.i.id} r={r} c={c} pend={pend} onToggle={toggle} />)}</div>}
+      {<div className="tk">{shown.map((r, n) => <TrackCard key={r.i.id} n={n} r={r} c={c} pend={pend} onToggle={toggle} />)}</div>}
     </>
   );
 }
 
-function TrackCard({ r, c, pend, onToggle }: { r: Row; c: Ctx; pend: Record<string, boolean>; onToggle: (i: UItem, s: string, d: boolean) => void }) {
+function TrackCard({ r, c, pend, onToggle, n: idx }: { n: number; r: Row; c: Ctx; pend: Record<string, boolean>; onToggle: (i: UItem, s: string, d: boolean) => void }) {
   const { i } = r;
   const steps = i.steps ?? {};
   const canTick = i.stage === 'in_production' && !i.delivered;
   const list = stepsOf(i.kind);
   return (
-    <article className={`card tkc ${r.late > 0 ? 'late' : ''}`} aria-label={`${i.code} on ${i.po}`}>
+    <article className={`tkc ${r.late > 0 ? 'late' : ''}`} aria-label={`${i.code} on ${i.po}`} style={{ '--i': Math.min(idx, 6) } as React.CSSProperties}>
       <div className="tkh">
         <div className="grow">
           <p><b>{i.code}</b> <span className="mut">{i.po} · {i.kind === 'box' ? 'Carton' : 'Label'} · {i.qty.toLocaleString('en-IN')} pcs</span></p>
           <small>{i.desc}</small>
         </div>
         <div className="tkd">
-          {r.late > 0 ? <Pill cls="p-late">{r.late} day{r.late === 1 ? '' : 's'} late</Pill> : i.delivered ? <Pill cls="p-done">Delivered</Pill> : <Pill cls="p-ok">On track</Pill>}
+          {r.late > 0 ? <span className="tk-late tn"><b>{r.late}</b> day{r.late === 1 ? '' : 's'} late</span> : i.delivered ? <Pill cls="p-done">Delivered</Pill> : <Pill cls="p-ok">On track</Pill>}
           <small>Due {fmt(i.due)}{i.est ? ' (est.)' : ''}</small>
         </div>
       </div>
@@ -115,7 +116,7 @@ function TrackCard({ r, c, pend, onToggle }: { r: Row; c: Ctx; pend: Record<stri
           const enabled = canTick && !hint;
           return (
             <li key={s}>
-              <label className={`tkstep ${on ? 'on' : ''} ${enabled ? '' : 'off'}`} title={hint || undefined}>
+              <label className={`tkstep ${on ? 'on' : ''} ${enabled ? '' : 'off'} ${pend[k] ? 'just' : ''}`} title={hint || undefined}>
                 <input type="checkbox" checked={on} disabled={!enabled} onChange={(e) => onToggle(i, s, e.target.checked)} aria-describedby={hint ? `${k}-h` : undefined} />
                 <span className="cbx" aria-hidden="true">{on ? <Check size={16} strokeWidth={3} /> : !enabled ? <Lock size={13} /> : null}</span>
                 <span className="tkt"><span className="tkname">{s}</span><span className="tkdate">{steps[s] ? fmt(steps[s]) : on ? 'Saving…' : ''}</span></span>
