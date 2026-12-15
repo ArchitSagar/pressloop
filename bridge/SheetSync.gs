@@ -18,15 +18,19 @@ var STEP_NAMES = ['Paper OK', 'Printed', 'Drip off/UV', 'Cutting', 'Pasting', 'D
 var SHEET_ONLY = ['CDR received', 'Approval sent', 'Approval received', 'PO sent date (cartons)', 'Invoice Qty', 'MRN QTY (pending)', 'Invoice No'];
 
 /** A sheet cell as plain text. Dates become yyyy-mm-dd so they compare with what the app stores. */
+var BOOK_TZ = 'UTC';
 function normCell(v) {
-  if (v instanceof Date) return Utilities.formatDate(v, 'UTC', 'yyyy-MM-dd');
+  // A date cell is midnight in the spreadsheet's own time zone, so it must be read in that zone, not UTC.
+  if (v instanceof Date) return Utilities.formatDate(v, BOOK_TZ, 'yyyy-MM-dd');
   return String(v == null ? '' : v).trim();
 }
 
 /** The progress spreadsheet: the one named by PROGRESS_SHEET_ID (when this script is standalone), else the one this script is attached to. */
 function progressBook() {
   var id = PROP.getProperty('PROGRESS_SHEET_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  BOOK_TZ = ss.getSpreadsheetTimeZone() || 'UTC';
+  return ss;
 }
 
 /** Adds only the sheet sync trigger and leaves every other trigger alone. Safe to run more than once. */
@@ -64,14 +68,26 @@ function syncSheet() {
   }
 
   // sheet -> app
+  // Safety valve: if many expected dates differ at once, something is wrong (for example a date shifted by a time zone),
+  // so none of those dates are taken and a note is left in the app instead.
+  var dateChanges = 0;
   order.forEach(function (id) {
     var r = existing[id], cur = byId[id];
     if (!cur) return;
     var cell = r[H['Expected delivery']];
-    var sheetDate = cell instanceof Date ? Utilities.formatDate(cell, 'UTC', 'yyyy-MM-dd') : String(cell || '').slice(0, 10);
+    var sd = cell instanceof Date ? normCell(cell) : String(cell || '').slice(0, 10);
+    if (sd && sd !== String(r[H['_last_expected']] || '') && sd !== cur.expected_delivery) dateChanges++;
+  });
+  var blockDates = dateChanges > 10;
+  if (blockDates) rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, action: 'sheet.conflict', entity: 'sheet', detail: { text: dateChanges + ' expected dates changed in the sheet at once, so none were applied. Check the sheet dates.' } });
+  order.forEach(function (id) {
+    var r = existing[id], cur = byId[id];
+    if (!cur) return;
+    var cell = r[H['Expected delivery']];
+    var sheetDate = cell instanceof Date ? normCell(cell) : String(cell || '').slice(0, 10);
     var sheetRem = String(r[H['Remarks']] || '');
     var patch = {};
-    if (sheetDate && sheetDate !== String(r[H['_last_expected']] || '') && sheetDate !== cur.expected_delivery) patch.expected_delivery = sheetDate;
+    if (!blockDates && sheetDate && sheetDate !== String(r[H['_last_expected']] || '') && sheetDate !== cur.expected_delivery) patch.expected_delivery = sheetDate;
     if (sheetRem !== String(r[H['_last_remarks']] || '') && sheetRem !== (cur.remarks || '')) patch.remarks = sheetRem;
     // The hand-kept columns: a cell changed in the sheet is taken by the app, otherwise the app's value goes to the sheet.
     var lastExtra = {};
@@ -135,4 +151,38 @@ function syncSheet() {
   sh.hideColumns(H['id'] + 1, 4);
   sh.setFrozenRows(1);
   rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, action: 'sheet.synced', entity: 'sheet', detail: { rows: out.length, url: ss.getUrl() } });
+}
+
+/**
+ * One-off repair after the time zone bug (every sync moved each expected date back one day).
+ * Puts each item's expected date back to the last date set in the app (or the PO's original date), then clears the
+ * Expected delivery column in the sheet so the next sync refills it from the app. Run once by hand.
+ */
+function repairDates() {
+  var c = CFG();
+  var ss = progressBook();
+  var items = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&select=id,expected_delivery,original_delivery&limit=3000') || [];
+  var latest = {};
+  (rest('get', '/rest/v1/delivery_changes?tenant_id=eq.' + c.tenant + '&select=po_item_id,new_date,reason,changed_at&order=changed_at.desc&limit=5000') || []).forEach(function (d) {
+    if (d.reason === 'Edited in sheet') return;
+    if (!latest[d.po_item_id]) latest[d.po_item_id] = d.new_date;
+  });
+  var fixed = 0;
+  items.forEach(function (x) {
+    var want = latest[x.id] || x.original_delivery;
+    if (!want || want === x.expected_delivery) return;
+    rest('patch', '/rest/v1/po_items?id=eq.' + x.id, { expected_delivery: want });
+    rest('post', '/rest/v1/delivery_changes', { tenant_id: c.tenant, po_item_id: x.id, old_date: x.expected_delivery, new_date: want, reason: 'Restored after sync fix' });
+    fixed++;
+  });
+  var sh = ss.getSheetByName('PressLoop');
+  if (sh && sh.getLastRow() > 1) {
+    var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+    ['Expected delivery', '_last_expected'].forEach(function (n) {
+      var col = head.indexOf(n) + 1;
+      if (col > 0) sh.getRange(2, col, sh.getLastRow() - 1, 1).clearContent();
+    });
+  }
+  rest('post', '/rest/v1/audit_log', { tenant_id: c.tenant, action: 'sheet.repaired', entity: 'sheet', detail: { restored: fixed } });
+  syncSheet();
 }
