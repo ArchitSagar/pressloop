@@ -7,8 +7,10 @@ import { fmt, inr, add } from './model';
 import { X as XIcon, X, Plus, ChevronUp, ChevronDown, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
 import { Choice, DatePick, Select } from './controls';
 import { fill, getSettings } from './settings';
+import { normalizePhone } from '@pressloop/core';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
 import { REASONS, type Draft, type Kind, type UItem } from './store';
+import { OutboxD, TrackerD } from './outbox';
 
 const cfg = validateConfig(cfgRaw);
 const SIGN = 'Thanks,\nArjun Print and Pack';
@@ -135,14 +137,17 @@ function Quote({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'quote' }> }) {
   const forVendor = (v: { key: string }) => its.filter((i) => !i.rep || i.usual === v.key);
   const live = vs.filter((v) => on[v.key] && forVendor(v).some((i) => !skip[`${v.key}|${i.id}`]));
   const n = live.length;
+  const asDrafts = getSettings().email.gmailDrafts;
   return (
     <Dlg title={`Review ${vs.length} quote emails`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!n} onClick={() => {
       const ids = new Set<string>();
       live.forEach((v) => forVendor(v).filter((i) => !skip[`${v.key}|${i.id}`] && !i.rep).forEach((i) => ids.add(i.id)));
       c.dlg(null);
-      void c.run(() => c.store.sendQuoteRequests(d.po, [...ids], live.map((v) => drafts[v.key]!)), `${n} quote email${n > 1 ? 's' : ''} queued. Waiting for rates.`);
-    }}><SendIcon size={18} aria-hidden="true" />{n ? `Send ${n} email${n > 1 ? 's' : ''}` : 'Pick a vendor'}{c.store.mode === 'demo' ? ' (demo)' : ''}</button></>}>
-      <p className="mut">No rates and no Biodeal name. Repeat items go only to their usual vendor, new items to all vendors. Switch a vendor off, or untick single items, to leave them out.</p>
+      const list = live.map((v) => drafts[v.key]!);
+      if (asDrafts) void c.run(() => c.store.queueGmailDrafts(d.po, [...ids], list), `${n} Gmail draft${n > 1 ? 's' : ''} being made. Check them under "Emails in your Gmail drafts" on Today, then send.`);
+      else void c.run(() => c.store.sendQuoteRequests(d.po, [...ids], list), `${n} quote email${n > 1 ? 's' : ''} queued. Waiting for rates.`);
+    }}><SendIcon size={18} aria-hidden="true" />{!n ? 'Pick a vendor' : asDrafts ? `Create ${n} Gmail draft${n > 1 ? 's' : ''}` : `Send ${n} email${n > 1 ? 's' : ''}`}{c.store.mode === 'demo' ? ' (demo)' : ''}</button></>}>
+      <p className="mut">No rates and no Biodeal name. Repeat items go only to their usual vendor, new items to all vendors. Switch a vendor off, or untick single items, to leave them out.{asDrafts ? ' The emails are made as real Gmail drafts. Nothing is sent until you send each one.' : ''}</p>
       {vs.map((v, k) => (
         <QuoteMail key={v.key} po={d.po} k={k} v={v} its={forVendor(v)} skip={skip} toggleItem={(key) => setSkip((p) => ({ ...p, [key]: !p[key] }))}
           on={!!on[v.key]} setOn={(b) => setOn({ ...on, [v.key]: b })} onDraft={(x) => { drafts[v.key] = x; }} />
@@ -253,21 +258,24 @@ function VendorD({ c }: { c: Ctx }) {
 
 function VendorEditD({ c, vkey }: { c: Ctx; vkey: string }) {
   const v = (c.snap.allVendors ?? c.snap.vendors).find((x) => x.key === vkey)!;
-  const [name, setName] = useState(v.name), [email, setEmail] = useState(v.email), [active, setActive] = useState(v.active !== false);
+  const [name, setName] = useState(v.name), [email, setEmail] = useState(v.email), [phone, setPhone] = useState(v.phone ?? ''), [active, setActive] = useState(v.active !== false);
   const [slabs, setSlabs] = useState<{ upToQty: string; rate: string }[]>((v.slabs ?? []).map((s) => ({ upToQty: String(s.upToQty), rate: String(s.rate) })));
   const [err, setErr] = useState('');
   const save = () => {
     if (!name.trim()) { setErr('Enter the vendor name.'); return; }
+    if (phone.trim() && !normalizePhone(phone)) { setErr('Enter the phone number with country code, for example 91 98765 43210, or leave it empty.'); return; }
     const parsed = slabs.filter((s) => s.upToQty || s.rate).map((s) => ({ upToQty: Number(s.upToQty), rate: Number(s.rate) }));
     if (parsed.some((s) => !(s.upToQty > 0) || !(s.rate > 0))) { setErr('Each slab needs a quantity and a rate above zero.'); return; }
     if (parsed.some((s, n) => n > 0 && s.upToQty <= parsed[n - 1]!.upToQty)) { setErr('Slab quantities must go up from one row to the next.'); return; }
     c.dlg(null);
-    void c.run(() => c.store.updateVendor!(vkey, { name: name.trim(), email: email.trim(), active, slabs: v.kind === 'label' ? parsed : undefined }), `${name.trim()} saved.`);
+    void c.run(() => c.store.updateVendor!(vkey, { name: name.trim(), email: email.trim(), phone: phone.trim(), active, slabs: v.kind === 'label' ? parsed : undefined }), `${name.trim()} saved.`);
   };
   return (
     <Dlg title={`Edit ${v.name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={save}><Save size={18} aria-hidden="true" />Save vendor</button></>}>
       <label htmlFor="ven">Name</label><input id="ven" type="text" value={name} onChange={(e) => setName(e.target.value)} />
       <label htmlFor="vee">Email</label><input id="vee" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <label htmlFor="vph">WhatsApp number (optional)</label><input id="vph" type="tel" inputMode="tel" autoComplete="off" placeholder="91 98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      <p className="mut sm">With country code. Used only to open a WhatsApp chat when you send a tracker. Keep it empty if the vendor has not agreed to get messages.</p>
       <label>Status</label><Choice label="Status" value={active ? 'on' : 'off'} options={[{ value: 'on', label: 'Active' }, { value: 'off', label: 'Switched off' }]} onChange={(x) => setActive(x === 'on')} />
       <p className="mut sm">Makes {v.kind === 'box' ? 'cartons' : 'labels'}. Switching a vendor off keeps its history and stops new requests.</p>
       {v.kind === 'label' && <fieldset className="slabs"><legend>Price slabs (rate per piece)</legend>
@@ -315,7 +323,7 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
   const [grace, setGrace] = useState(String(cur.reminders.graceDays)), [vsub, setVsub] = useState(cur.reminders.vendorSubject);
   const [amode, setAmode] = useState(cur.reminders.auto.mode), [arep, setArep] = useState(cur.reminders.auto.repeat), [ahour, setAhour] = useState(String(cur.reminders.auto.hour));
   const [cemail, setCemail] = useState(cur.customer.email), [asub, setAsub] = useState(cur.customer.artworkSubject);
-  const [qsub, setQsub] = useState(cur.email.quoteSubject), [psub, setPsub] = useState(cur.email.poSubject);
+  const [qsub, setQsub] = useState(cur.email.quoteSubject), [psub, setPsub] = useState(cur.email.poSubject), [gdrafts, setGdrafts] = useState(cur.email.gmailDrafts);
   const mk = (k: 'carton' | 'label') => cur.steps[k].map((n) => ({ orig: n, name: n }));
   const [sc, setSc] = useState(mk('carton')), [sl, setSl] = useState(mk('label'));
   const [err, setErr] = useState('');
@@ -336,7 +344,7 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
     }
     if (section === 'email') {
       if (!qsub.trim() || !psub.trim()) { setErr('Enter both subjects.'); return; }
-      next.email = { quoteSubject: qsub.trim(), poSubject: psub.trim() };
+      next.email = { quoteSubject: qsub.trim(), poSubject: psub.trim(), gmailDrafts: gdrafts };
     }
     if (section === 'steps') {
       for (const [k, list] of [['carton', sc], ['label', sl]] as const) {
@@ -383,7 +391,8 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
       {section === 'email' && <>
         <label htmlFor="qs">Quote request subject</label><input id="qs" type="text" value={qsub} onChange={(e) => setQsub(e.target.value)} />
         <label htmlFor="ps">Purchase order subject</label><input id="ps" type="text" value={psub} onChange={(e) => setPsub(e.target.value)} />
-        <p className="mut sm">Use {'{po}'} for the PO number and {'{vendor}'} for the vendor name. You can still edit each email before it is sent.</p></>}
+        <p className="mut sm">Use {'{po}'} for the PO number and {'{vendor}'} for the vendor name. You can still edit each email before it is sent.</p>
+        <label>Quote emails</label><Choice label="Quote emails" value={gdrafts ? 'drafts' : 'direct'} options={[{ value: 'drafts', label: 'Real Gmail drafts, I send each one' }, { value: 'direct', label: 'Send from the app (old way)' }]} onChange={(x) => setGdrafts(x === 'drafts')} /></>}
       {section === 'steps' && <>{stepEd('Cartons', sc, setSc)}{stepEd('Labels', sl, setSl)}
         <p className="mut sm">Renaming a step keeps the ticks already made. Removing a step hides it from new work and keeps its history.</p></>}
       {err && <p className="flag" role="alert">{err}</p>}
@@ -406,6 +415,8 @@ export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
     case 'cell': return <CellD c={c} id={d.id} col={d.col} />;
     case 'settings': return <SettingsD c={c} section={d.section} />;
     case 'vendorEdit': return <VendorEditD c={c} vkey={d.key} />;
+    case 'outbox': return <OutboxD c={c} id={d.id} />;
+    case 'tracker': return <TrackerD c={c} vendor={d.vendor} />;
   }
 }
 void Pill;

@@ -1,7 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { expiryFrom, generateToken, hashToken, normalizePhone, trackerEmailHtml, trackerPlan, vendorLink, type OutboxStatus } from '@pressloop/core';
 import { add, fmt } from './model';
-import { getSettings, setSettings } from './settings';
-import { todayIso, type Slab, type Draft, type Kind, type Snapshot, type Store, type UItem } from './store';
+import { businessName, getSettings, setSettings } from './settings';
+import { todayIso, type Slab, type Draft, type Kind, type OutboxView, type Snapshot, type Store, type UItem } from './store';
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 export const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -23,7 +24,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
 
 
   const vendorRows = async () => {
-    const { data, error } = await db.from('vendors').select('id,key,name,type,email,active,slabs').is('archived_at', null);
+    const { data, error } = await db.from('vendors').select('id,key,name,type,email,phone,active,slabs').is('archived_at', null);
     fail(error);
     return (data ?? []) as Row[];
   };
@@ -43,13 +44,14 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     await db.from('audit_log').insert({ tenant_id: tenantId, actor: u.user?.id, action, entity, entity_id: entityId ?? null, detail });
   };
   /** Insert all drafts in one call, then approve them in one call, so a slow connection cannot leave half of them behind. */
-  const queueMany = async (kind: string, ds: Draft[], approve: boolean) => {
+  const queueMany = async (kind: string, ds: Draft[], approve: boolean, asGmailDraft = false, meta: Row = {}) => {
     if (!ds.length) return [] as string[];
     const { data, error } = await db.from('email_outbox')
-      .insert(ds.map((d) => ({ tenant_id: tenantId, kind, to_email: d.to, subject: d.subject, body_html: d.html, status: 'draft' }))).select('id');
+      .insert(ds.map((d) => ({ tenant_id: tenantId, kind, to_email: d.to, subject: d.subject, body_html: d.html, meta,
+        ...(asGmailDraft ? { status: 'draft_requested', delivery_mode: 'gmail_draft' } : { status: 'draft' }) }))).select('id');
     fail(error);
     const ids = (data ?? []).map((r: Row) => r.id as string);
-    if (approve) {
+    if (approve && !asGmailDraft) {
       const { error: e2 } = await db.from('email_outbox').update({ status: 'approved', approved_at: new Date().toISOString() }).in('id', ids);
       fail(e2);
     }
@@ -61,6 +63,36 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     const { error } = await db.from('po_items').update({ expected_delivery: date }).eq('id', itemId);
     fail(error);
     await db.from('delivery_changes').insert({ tenant_id: tenantId, po_item_id: itemId, old_date: data?.expected_delivery ?? null, new_date: date, reason: reason || null });
+  };
+
+  /** Changes one outbox row, but only when it is still in one of the expected states, so a stale screen cannot overwrite newer work. */
+  const moveOutbox = async (id: string, from: OutboxStatus[], patch: Row, action: string) => {
+    const { data, error } = await db.from('email_outbox').update(patch).eq('id', id).in('status', from).select('id');
+    fail(error);
+    if (!data?.length) throw new Error('This email changed since you opened it. The list has been refreshed.');
+    await audit(action, 'email_outbox', id);
+  };
+  const openItemsOf = async (vendorKey: string) => {
+    const vid = await vId(vendorKey);
+    const { data, error } = await db.from('po_items')
+      .select('id,qty,expected_delivery,items(code,description,type),purchase_orders(po_date)')
+      .eq('assigned_vendor_id', vid).eq('stage', 'in_production').is('archived_at', null).limit(300);
+    fail(error);
+    const ids = (data ?? []).map((r: Row) => r.id as string);
+    const { data: st, error: se } = ids.length ? await db.from('item_steps').select('po_item_id,step').in('po_item_id', ids).not('done_at', 'is', null) : { data: [] as Row[], error: null };
+    fail(se);
+    const done = new Map<string, string[]>();
+    for (const s of st ?? []) done.set(s.po_item_id, [...(done.get(s.po_item_id) ?? []), s.step]);
+    const cfg = getSettings().steps;
+    const lines = trackerPlan((data ?? []).map((r: Row) => ({
+      id: r.id, code: r.items.code, desc: r.items.description, qty: Number(r.qty), kind: kindOf(r.items.type),
+      due: r.expected_delivery ?? add(r.purchase_orders?.po_date ?? todayIso(), 10), doneSteps: done.get(r.id) ?? [],
+    })), (k) => (k === 'box' ? cfg.carton : cfg.label));
+    return { vid, lines };
+  };
+  const insertTokens = async (rows: Row[]) => {
+    const { error } = await db.from('vendor_step_tokens').insert(rows);
+    fail(error);
   };
 
   return {
@@ -80,10 +112,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const qSync = db.from('audit_log').select('at,action,detail').in('action', ['sheet.synced', 'sheet.conflict']).order('id', { ascending: false }).limit(30);
       const qAp = db.from('email_outbox').select('id,to_email,subject,body_html,created_at,meta').eq('kind', 'chase').eq('status', 'draft').eq('meta->>auto', 'true').order('created_at', { ascending: false }).limit(50);
       const qLog = db.from('audit_log').select('at,action,detail').in('action', ['chase.auto', 'chase.sent', 'chase.cancelled']).order('id', { ascending: false }).limit(15);
+      const since = new Date(Date.now() - 7 * 864e5).toISOString();
+      const qOb = db.from('email_outbox').select('id,kind,to_email,subject,body_html,status,app_rev,synced_rev,conflict,gmail_message_id,error,created_at,sent_via,sent_at')
+        .eq('delivery_mode', 'gmail_draft').or(`status.in.(draft_requested,gmail_draft,send_requested,draft_missing),and(status.eq.sent,sent_at.gte.${since})`).order('created_at', { ascending: false }).limit(60);
       const qSet = db.from('tenant_settings').select('settings').limit(1).maybeSingle();
       const qQr = db.from('quote_requests').select('vendor_id,po_id,sent_at').not('sent_at', 'is', null).limit(2000);
       const qQ = db.from('quotes').select('vendor_id,received_at,po_items(po_id)').limit(5000);
-      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet, rAp, rLog] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet, qAp, qLog]);
+      const [vsAll, rPo, rSt, rAu, rDc, rIb, rUs, rSync, rQr, rQ, rUser, rSet, rAp, rLog, rOb] = await Promise.all([vendorRows(), qPo, qSt, qAu, qDc, qIb, qUs, qSync, qQr, qQ, db.auth.getUser(), qSet, qAp, qLog, qOb]);
       setSettings(rSet.error ? null : rSet.data?.settings);
       const vs = activeOnly(vsAll);
       const byId = new Map(vsAll.map((v) => [v.id as string, v.key as string]));
@@ -107,7 +142,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       for (const r of data ?? []) poNo.set((r as Row).purchase_orders.id, (r as Row).purchase_orders.po_number);
       const { data: st } = rSt;
       const stepsBy = new Map<string, Record<string, string>>();
-      for (const s of st ?? []) { const m = stepsBy.get(s.po_item_id) ?? {}; m[s.step] = String(s.done_at).slice(0, 10); stepsBy.set(s.po_item_id, m); }
+      for (const s of st ?? []) { const m = stepsBy.get(s.po_item_id) ?? {}; m[s.step] = new Date(s.done_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); stepsBy.set(s.po_item_id, m); }
       for (const it of items) it.steps = stepsBy.get(it.id) ?? {};
 
       const { data: au } = rAu;
@@ -138,11 +173,11 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const usualByCode = Object.fromEntries((us ?? []).map((r: Row) => [r.code, byId.get(r.usual_vendor_id) ?? '']).filter((x) => x[1]));
       return {
         today: todayIso(),
-        vendors: vs.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '' })),
+        vendors: vs.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '', phone: v.phone ?? undefined })),
         items, waiting, slips,
         inbox: (ib ?? []).map((m: Row) => ({ id: m.id, kind: m.kind, from: m.from_email ?? '', subject: m.subject ?? '', body: m.body ?? '', path: (m.attachment_paths ?? [])[0] ?? null, receivedAt: m.received_at })),
         syncText: syncs[0]?.at ? 'synced ' + fmtAt(syncs[0].at) : 'not connected yet',
-        allVendors: vsAll.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '', active: !!v.active, slabs: (v.slabs ?? undefined) as Slab[] | undefined })),
+        allVendors: vsAll.map((v) => ({ key: v.key, name: v.name, kind: kindOf(v.type), email: v.email ?? '', phone: v.phone ?? undefined, active: !!v.active, slabs: (v.slabs ?? undefined) as Slab[] | undefined })),
         sheet: { url: String(syncs.find((s) => s.detail?.url)?.detail?.url ?? ''), last: syncs[0]?.at ? fmtAt(syncs[0].at) : null,
           history: syncs.slice(0, 5).map((s) => ({ at: fmtAt(s.at), rows: Number(s.detail?.rows ?? 0) })),
           conflicts: (rSync.data ?? []).filter((s: Row) => s.action === 'sheet.conflict').map((s: Row) => ({ at: fmtAt(s.at), text: String(s.detail?.text ?? 'A change in the sheet needs a look') })) },
@@ -155,6 +190,16 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           const text = l.action === 'chase.auto' ? (l.detail?.mode === 'sent' ? `Sent automatically to ${who}: ${n} late item${n === 1 ? '' : 's'}` : `Prepared for your approval: ${who}, ${n} late item${n === 1 ? '' : 's'}`)
             : l.action === 'chase.cancelled' ? `Discarded the reminder to ${who}` : `Sent to ${who}: ${n} item${n === 1 ? '' : 's'}`;
           return { at: fmtAt(l.at), text };
+        }),
+        outbox: rOb.error ? [] : (rOb.data ?? []).map((o: Row): OutboxView => {
+          const status = o.status as OutboxStatus;
+          const c = o.conflict as { to?: string; subject?: string; body_html?: string } | null;
+          return {
+            id: o.id, kind: o.kind, status, to: o.to_email, subject: o.subject, html: o.body_html, error: o.error ?? null, createdAt: fmtAt(o.created_at), sentVia: o.sent_via ?? null,
+            pendingSync: o.app_rev > o.synced_rev || status === 'draft_requested' || status === 'send_requested',
+            conflict: c ? { to: c.to ?? '', subject: c.subject ?? '', html: c.body_html ?? '' } : null,
+            gmailUrl: o.gmail_message_id ? `https://mail.google.com/mail/#drafts?compose=${encodeURIComponent(o.gmail_message_id)}` : 'https://mail.google.com/mail/#drafts',
+          };
         }),
         account: rUser.data.user?.email ?? '',
         customerName: 'Biodeal',
@@ -212,6 +257,64 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const { error } = await db.from('po_items').update({ stage: 'quote_pending' }).in('id', ids);
       fail(error);
       await audit('quote.requested', 'purchase_orders', p!.id, { vendors: drafts.map((d) => d.vendorKey), items: ids.length });
+    },
+    async queueGmailDrafts(po, ids, drafts) {
+      const { data: p } = await db.from('purchase_orders').select('id').eq('po_number', po).single();
+      const outIds = await queueMany('quote_request', drafts, false, true);
+      const vs = await vendorRows();
+      const { error: eq } = await db.from('quote_requests').upsert(
+        drafts.map((d, n) => ({ tenant_id: tenantId, po_id: p!.id, vendor_id: vs.find((v) => v.key === d.vendorKey)!.id, outbox_id: outIds[n] })),
+        { onConflict: 'tenant_id,po_id,vendor_id' });
+      fail(eq);
+      const { error } = await db.from('po_items').update({ stage: 'quote_pending' }).in('id', ids);
+      fail(error);
+      await audit('quote.drafted', 'purchase_orders', p!.id, { vendors: drafts.map((d) => d.vendorKey), items: ids.length });
+    },
+    async editOutbox(id, patch) {
+      await moveOutbox(id, ['draft_requested', 'gmail_draft'], { to_email: patch.to, subject: patch.subject }, 'outbox.edit');
+    },
+    async requestSend(id) { await moveOutbox(id, ['gmail_draft'], { status: 'send_requested' }, 'outbox.send_requested'); },
+    async undoSend(id) { await moveOutbox(id, ['send_requested'], { status: 'gmail_draft' }, 'outbox.send_undone'); },
+    async markSentViaGmail(id) {
+      await moveOutbox(id, ['gmail_draft', 'send_requested', 'draft_missing'], { status: 'sent', sent_via: 'gmail_manual', sent_at: new Date().toISOString() }, 'outbox.marked_sent');
+    },
+    async recreateDraft(id) { await moveOutbox(id, ['draft_missing'], { status: 'draft_requested' }, 'outbox.recreate'); },
+    async cancelOutbox(id) { await moveOutbox(id, ['draft_requested', 'gmail_draft', 'draft_missing'], { status: 'cancelled' }, 'outbox.cancel'); },
+    async resolveConflict(id, keep) {
+      if (keep === 'gmail') { await moveOutbox(id, ['gmail_draft'], { conflict: null }, 'outbox.conflict_gmail_kept'); return; }
+      const { data, error } = await db.from('email_outbox').select('conflict').eq('id', id).single();
+      fail(error);
+      const mine = data?.conflict as { to?: string; subject?: string; body_html?: string } | null;
+      if (!mine) return;
+      await moveOutbox(id, ['gmail_draft'], { to_email: mine.to, subject: mine.subject, body_html: mine.body_html, conflict: null }, 'outbox.conflict_app_kept');
+    },
+    async trackerItems(vendorKey) {
+      const { lines } = await openItemsOf(vendorKey);
+      return lines.map((l) => ({ itemId: l.itemId, code: l.code, desc: l.desc, qty: l.qty, due: l.due, step: l.step }));
+    },
+    async queueTrackerEmail(vendorKey, origin) {
+      const { vid, lines } = await openItemsOf(vendorKey);
+      if (!lines.length) throw new Error('This vendor has no open items to track.');
+      const vs = await vendorRows();
+      const vendor = vs.find((v) => v.id === vid)!;
+      if (!vendor.email) throw new Error('Add this vendor\'s email address first (Settings, Vendors).');
+      const made = await Promise.all(lines.map(async (l) => ({ line: l, token: generateToken() })));
+      // Tokens first: if the mail could not be saved, unused links are harmless. A mail with dead links would not be.
+      await insertTokens(await Promise.all(made.map(async (m) => ({
+        tenant_id: tenantId, token_hash: await hashToken(m.token), kind: 'step', vendor_id: vid, item_id: m.line.itemId, step: m.line.step, expires_at: expiryFrom(Date.now()),
+      }))));
+      const html = trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.line.code, desc: m.line.desc, qty: m.line.qty, dueText: fmt(m.line.due), step: m.line.step, url: vendorLink(origin, m.token) })));
+      await queueMany('other', [{ vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html }], false, true, { tracker: vendorKey });
+      await audit('tracker.drafted', 'vendors', vid, { items: lines.length });
+      return lines.length;
+    },
+    async createVendorSession(vendorKey, origin) {
+      const { vid, lines } = await openItemsOf(vendorKey);
+      if (!lines.length) throw new Error('This vendor has no open items to track.');
+      const token = generateToken();
+      await insertTokens([{ tenant_id: tenantId, token_hash: await hashToken(token), kind: 'session', vendor_id: vid, expires_at: expiryFrom(Date.now()) }]);
+      await audit('tracker.whatsapp_link', 'vendors', vid, { items: lines.length });
+      return { url: vendorLink(origin, token), count: lines.length };
     },
     async saveQuotes(qs, inboxId) {
       const vs = await vendorRows();
@@ -311,7 +414,9 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       await audit('settings.updated', 'tenant_settings', null, { renames: renames.length });
     },
     async updateVendor(key, patch) {
-      const { error } = await db.from('vendors').update({ name: patch.name, email: patch.email || null, active: patch.active, slabs: patch.slabs ?? null }).eq('key', key);
+      const phone = patch.phone.trim() ? normalizePhone(patch.phone) : null;
+      if (patch.phone.trim() && !phone) throw new Error('Enter the phone number with country code, for example 91 98765 43210.');
+      const { error } = await db.from('vendors').update({ name: patch.name, email: patch.email || null, phone, active: patch.active, slabs: patch.slabs ?? null }).eq('key', key);
       fail(error);
       if (patch.slabs?.length) {
         // Price label jobs that have no rate yet. Rates already set are left alone.

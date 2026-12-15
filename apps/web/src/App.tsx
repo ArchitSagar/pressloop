@@ -134,6 +134,18 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { setBusy((n) => n + 1); try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } finally { setBusy((n) => n - 1); } }, [reload, say]);
 
   const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
+  // The Gmail bridge works in the background, so refresh when the owner returns to the app, and every 20 seconds while a draft is waiting on it.
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === 'visible') void reload(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, [reload]);
+  const waitingOnBridge = !!snap?.outbox?.some((o) => o.pendingSync);
+  useEffect(() => {
+    if (!waitingOnBridge) return;
+    const t = window.setInterval(() => void reload(), 20_000);
+    return () => window.clearInterval(t);
+  }, [waitingOnBridge, reload]);
   if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</div></div>;
   if (!snap || !m) return <PageSkeleton />;
 

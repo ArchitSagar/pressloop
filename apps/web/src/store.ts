@@ -1,4 +1,4 @@
-import type { ParsedPo } from '@pressloop/core';
+import type { OutboxStatus, ParsedPo } from '@pressloop/core';
 
 export type Kind = 'box' | 'label';
 export type Stage = 'new' | 'quote_pending' | 'awarded' | 'in_production' | 'dispatched';
@@ -35,7 +35,7 @@ export interface UItem {
 
 import type { AppSettings } from './settings';
 export interface Slab { upToQty: number; rate: number }
-export interface Vendor { key: string; name: string; kind: Kind; email: string; active?: boolean; slabs?: Slab[] }
+export interface Vendor { key: string; name: string; kind: Kind; email: string; phone?: string; active?: boolean; slabs?: Slab[] }
 export interface SheetInfo { url: string; last: string | null; history: { at: string; rows: number }[]; conflicts: { at: string; text: string }[] }
 export interface Approval { id: string; who: string; to: string; subject: string; html: string; at: string; ids: string[] }
 export interface LogRow { at: string; text: string }
@@ -44,6 +44,27 @@ export interface Waiting { id: string; who: string; at: string; ids: string[] }
 export interface Slip { po: string; code: string; from: string; to: string; reason: string; at: string }
 export interface InboxMail { id: string; kind: string; from: string; subject: string; body: string; path: string | null; receivedAt: string }
 export interface Draft { vendorKey: string; to: string; subject: string; html: string }
+
+/** One email kept as a real Gmail draft, as the screens see it. */
+export interface OutboxView {
+  id: string;
+  kind: string;
+  status: OutboxStatus;
+  to: string;
+  subject: string;
+  html: string;
+  /** the change has not reached Gmail yet (the bridge runs every 5 minutes) */
+  pendingSync: boolean;
+  /** the app's version when Gmail was edited too */
+  conflict: { to: string; subject: string; html: string } | null;
+  gmailUrl: string;
+  error: string | null;
+  createdAt: string;
+  sentVia: string | null;
+}
+
+/** What the tracker email or WhatsApp message for one vendor will list. */
+export interface TrackerItem { itemId: string; code: string; desc: string; qty: number; due: string; step: string }
 
 export interface Snapshot {
   today: string;
@@ -67,6 +88,8 @@ export interface Snapshot {
   customerName: string;
   /** item code -> usual vendor key, for every item a vendor has printed before */
   usualByCode: Record<string, string>;
+  /** emails kept as Gmail drafts: open ones, and those sent in the last week */
+  outbox?: OutboxView[];
 }
 
 export interface ImportRow {
@@ -79,6 +102,21 @@ export interface Store {
   load(): Promise<Snapshot>;
   importPo(po: ParsedPo, rows: ImportRow[]): Promise<void>;
   sendQuoteRequests(po: string, itemIds: string[], drafts: Draft[]): Promise<void>;
+  /** same as sendQuoteRequests but each email becomes a real Gmail draft that the owner sends later */
+  queueGmailDrafts(po: string, itemIds: string[], drafts: Draft[]): Promise<void>;
+  editOutbox(id: string, patch: { to: string; subject: string }): Promise<void>;
+  requestSend(id: string): Promise<void>;
+  undoSend(id: string): Promise<void>;
+  markSentViaGmail(id: string): Promise<void>;
+  recreateDraft(id: string): Promise<void>;
+  resolveConflict(id: string, keep: 'gmail' | 'app'): Promise<void>;
+  cancelOutbox(id: string): Promise<void>;
+  /** the open items of one vendor with the next step each, in the order the tracker lists them */
+  trackerItems(vendorKey: string): Promise<TrackerItem[]>;
+  /** creates one link per item and queues the tracker email as a Gmail draft. Returns how many items it lists. */
+  queueTrackerEmail(vendorKey: string, origin: string): Promise<number>;
+  /** creates one link to a page listing all of the vendor's open items, for WhatsApp */
+  createVendorSession(vendorKey: string, origin: string): Promise<{ url: string; count: number }>;
   saveQuotes(q: { itemId: string; vendor: string; rate: number }[], inboxId?: string): Promise<void>;
   award(a: { itemId: string; vendor: string; rate: number | null; decidedBy: string }[]): Promise<void>;
   sendPo(po: string, kind: Kind, itemIds: string[], drafts: Draft[]): Promise<void>;
@@ -94,7 +132,7 @@ export interface Store {
   logReply(w: Waiting, date: string, reason: string): Promise<void>;
   addVendor(name: string, email: string, kind: Kind): Promise<void>;
   updateSettings?(s: AppSettings, renames: { kind: 'carton' | 'label'; from: string; to: string }[]): Promise<void>;
-  updateVendor?(key: string, patch: { name: string; email: string; active: boolean; slabs?: Slab[] }): Promise<void>;
+  updateVendor?(key: string, patch: { name: string; email: string; phone: string; active: boolean; slabs?: Slab[] }): Promise<void>;
   markInboxDone(id: string): Promise<void>;
   fetchPdf?(path: string): Promise<Uint8Array>;
   /** demo only: make vendors reply to a quote request */

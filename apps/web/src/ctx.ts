@@ -13,6 +13,8 @@ export type DlgState =
   | { t: 'vendor' }
   | { t: 'vendorEdit'; key: string }
   | { t: 'approve'; id: string }
+  | { t: 'outbox'; id: string }
+  | { t: 'tracker'; vendor: string }
   | { t: 'cell'; id: string; col: string }
   | { t: 'settings'; section: 'reminders' | 'customer' | 'email' | 'steps' };
 export interface TkFlt { q: string; type: 'all' | Kind; st: 'open' | 'late' | 'done'; vendor: string; stuck: string }

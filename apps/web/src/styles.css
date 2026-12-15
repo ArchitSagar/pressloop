@@ -627,3 +627,37 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 .lform .codeform{margin-top:var(--s5);padding-top:var(--s4);border-top:1px solid var(--rule)}
 .lform .codeform h3{font-size:var(--t-lg);margin-bottom:var(--s2)}
 .codeform input{letter-spacing:.3em;font-variant-numeric:tabular-nums}
+
+/* Emails in Gmail drafts, tracker dialog */
+.obx-list{list-style:none;margin:8px 0 0;padding:0}
+.obx-list li{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:12px 0;border-top:1px solid var(--rule)}
+.obx-main{min-width:0;flex:1}
+.obx-main p{margin:2px 0}
+.obx-subj,.obx-to{overflow-wrap:anywhere}
+.obx-act{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.obx-prev{width:100%;height:260px;border:1px solid var(--rule);border-radius:8px;background:#fff}
+.trk-list{list-style:none;margin:8px 0;padding:0;max-height:220px;overflow:auto}
+.trk-list li{padding:8px 0;border-bottom:1px solid var(--rule);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;overflow-wrap:anywhere}
+.trk-h{font-size:var(--t-base);margin:18px 0 4px}
+@media (max-width:520px){.obx-list li{flex-direction:column}.obx-act{justify-content:flex-start}}
+
+/* Vendor confirm page (/v/<token>): big type, one action per card, works at 320px */
+.vp{max-width:560px;margin:0 auto;padding:20px 16px 48px;font-size:18px;line-height:1.45;color:var(--ink)}
+.vp header{margin-bottom:16px}
+.vp-co{margin:0;color:var(--ink2);font-size:15px;min-height:1.4em}
+.vp h1{font-size:26px;line-height:1.2;margin:4px 0}
+.vp-who{margin:0;font-weight:700}
+.vp-card{border:1px solid var(--rule);border-radius:12px;padding:16px;margin:0 0 16px;background:var(--surface);overflow-wrap:anywhere}
+.vp-card h2{font-size:22px;margin:0 0 4px}
+.vp-card p{margin:4px 0}
+.vp-meta{color:var(--ink2);font-size:16px}
+.vp-ask{font-size:20px;margin-top:14px!important}
+.vp-btn{display:block;width:100%;min-height:60px;margin-top:12px;padding:14px 16px;border:0;border-radius:10px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:19px;line-height:1.25;font-family:inherit;text-align:center;cursor:pointer}
+.vp-btn:hover{filter:brightness(1.08)}
+.vp-btn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.vp-btn:disabled{opacity:.6;cursor:default}
+.vp-msg{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:12px 14px;border-radius:10px;background:var(--accent-soft);overflow-wrap:anywhere}
+.vp-msg svg{flex:none;margin-top:2px}
+.vp-msg.ok{background:var(--ok-soft)}
+.vp-msg.bad{background:var(--late-soft)}
+.vp-fine{color:var(--ink2);font-size:15px}

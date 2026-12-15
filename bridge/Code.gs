@@ -1,5 +1,6 @@
 /**
  * PressLoop Gmail bridge. Runs inside the owner's Google account (Apps Script).
+ * - outboxTick() (Drafts.gs): makes and sends the Gmail drafts, then calls sendApproved().
  * - sendApproved(): sends emails the owner approved in the app, from this Gmail.
  * - pullInbox(): saves customer PO PDFs and vendor replies for the app to read.
  * Secrets live in Script Properties, never in this file.
@@ -37,7 +38,9 @@ function sendApproved() {
     try {
       var plain = r.body_html.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
       GmailApp.sendEmail(r.to_email, r.subject, plain, { htmlBody: r.body_html });
-      rest('patch', '/rest/v1/email_outbox?id=eq.' + r.id, { status: 'sent', sent_at: new Date().toISOString() });
+      var at = new Date().toISOString();
+      rest('patch', '/rest/v1/email_outbox?id=eq.' + r.id + '&status=eq.approved', { status: 'sent', sent_at: at, sent_via: 'legacy' });
+      rest('patch', '/rest/v1/quote_requests?tenant_id=eq.' + c.tenant + '&outbox_id=eq.' + r.id + '&sent_at=is.null', { sent_at: at });
     } catch (e) {
       rest('patch', '/rest/v1/email_outbox?id=eq.' + r.id, { status: 'failed', error: String(e).slice(0, 300) });
     }
@@ -58,6 +61,7 @@ function pullInbox() {
   var known = {};
   rest('get', '/rest/v1/email_inbox?tenant_id=eq.' + c.tenant + '&received_at=gte.' + since + '&select=gmail_message_id&limit=2000')
     .forEach(function (r) { known[r.gmail_message_id] = true; });
+  var queued = false;
   // in:anywhere includes Spam, because a first mail from a new sender often lands there. Trash is skipped.
   GmailApp.search('in:anywhere -in:trash -in:drafts newer_than:3d').forEach(function (th) {
     var matched = false;
@@ -82,17 +86,23 @@ function pullInbox() {
       } else if (isVendor) {
         row = Object.assign(base, { kind: 'vendor_reply', body: trimQuoted(m.getPlainBody()).slice(0, 8000) });
       }
-      if (row) { rest('post', '/rest/v1/email_inbox', row, { Prefer: 'resolution=ignore-duplicates' }); matched = true; }
+      if (row) {
+        rest('post', '/rest/v1/email_inbox', row, { Prefer: 'resolution=ignore-duplicates' });
+        matched = true;
+        if (row.kind === 'po') queued = notify('new_po', 'New PO received', row.subject || 'A customer PO arrived', '/#inbox', 'po:' + m.getId()) || queued;
+        else if (row.kind === 'vendor_reply') queued = notify('vendor_reply', 'Vendor replied', from + ': ' + (row.subject || ''), '/#inbox', 'reply:' + m.getId()) || queued;
+      }
     });
     // A real customer or vendor mail found in Spam is rescued to the Inbox so it is not missed there either.
     if (matched && th.isInSpam()) th.moveToInbox();
   });
+  if (queued) pushSweep();
 }
 
 /** Run once from the editor: sets 5-minute triggers. */
 function install() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('sendApproved').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('outboxTick').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('pullInbox').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('syncSheet').timeBased().everyMinutes(10).create();
   ScriptApp.newTrigger('autoReminders').timeBased().everyHours(1).create();

@@ -1,11 +1,39 @@
-import { setSettings } from './settings';
+import { expiryFrom, generateToken, trackerEmailHtml, trackerPlan, vendorLink, type OutboxStatus } from '@pressloop/core';
+import { demoVendorSteps, registerDemoLink } from './demoVendor';
+import { fmt } from './model';
+import { businessName, getSettings, setSettings } from './settings';
 import seed from './seed.json';
-import type { Draft, ImportRow, InboxMail, Slip, Snapshot, Store, UItem, Vendor, Waiting } from './store';
+import type { Draft, ImportRow, InboxMail, OutboxView, Slip, Snapshot, Store, UItem, Vendor, Waiting } from './store';
 
 /** In-memory store for offline demo and tests. Nothing is sent anywhere. */
 export function createDemoStore(): Store {
-  const items = (seed.items as unknown as UItem[]).map((i) => ({ ...i, quotes: [...i.quotes] }));
-  const vendors = seed.vendors as Vendor[];
+  const confirmedByVendors = demoVendorSteps();
+  const items: UItem[] = (seed.items as unknown as UItem[]).map((i) => ({ ...i, quotes: [...i.quotes], steps: { ...(i.steps ?? {}), ...(confirmedByVendors[i.id] ?? {}) } }));
+  const vendors = (seed.vendors as Vendor[]).map((v) => ({ ...v }));
+  /** emails kept as Gmail drafts. The bridge is simulated: a pending change settles after a few seconds. */
+  interface DemoOut { v: OutboxView; changedAt: number }
+  let outbox: DemoOut[] = [];
+  const SETTLE_MS = 4000;
+  const settle = () => outbox.forEach((o) => {
+    if (Date.now() - o.changedAt < SETTLE_MS) return;
+    if (o.v.status === 'draft_requested') Object.assign(o.v, { status: 'gmail_draft', pendingSync: false });
+    else if (o.v.status === 'send_requested') Object.assign(o.v, { status: 'sent', pendingSync: false, sentVia: 'bridge' });
+    else o.v.pendingSync = false;
+  });
+  const addOut = (kind: string, d: Draft) => {
+    const id = `ob${outbox.length + 1}`;
+    outbox.unshift({ changedAt: Date.now(), v: { id, kind, status: 'draft_requested', to: d.to, subject: d.subject, html: d.html, pendingSync: true, conflict: null, gmailUrl: 'https://mail.google.com/mail/#drafts', error: null, createdAt: 'now', sentVia: null } });
+  };
+  const out = (id: string) => outbox.find((o) => o.v.id === id)!;
+  const move = (id: string, from: OutboxStatus[], to: Partial<OutboxView>) => {
+    const o = out(id);
+    if (!o || !from.includes(o.v.status)) throw new Error('This email changed since you opened it. The list has been refreshed.');
+    Object.assign(o.v, to);
+    o.changedAt = Date.now();
+  };
+  const openFor = (vendorKey: string) => trackerPlan(
+    items.filter((i) => i.vendor === vendorKey && i.stage === 'in_production' && !i.delivered).map((i) => ({ id: i.id, code: i.code, desc: i.desc, qty: i.qty, due: i.due, kind: i.kind, doneSteps: Object.keys(i.steps ?? {}) })),
+    (k) => (k === 'box' ? getSettings().steps.carton : getSettings().steps.label));
   const slips: Slip[] = [];
   let waiting: Waiting[] = [{ id: 'w1', who: 'BETA PACKAGING', at: '13 Dec, 6:10 pm', ids: ['BTPO260004-3'] }];
   let inbox: InboxMail[] = [{ id: 'm1', kind: 'po', from: 'purchase@biotest.example.test', subject: 'PO BTPO260006', body: '', path: 'sample', receivedAt: new Date().toISOString() }];
@@ -14,7 +42,8 @@ export function createDemoStore(): Store {
   return {
     mode: 'demo',
     async load(): Promise<Snapshot> {
-      return { today: seed.asOf, vendors: [...vendors], items: items.map((i) => ({ ...i })), waiting: [...waiting], slips: [...slips], inbox: [...inbox], syncText: 'not connected (demo)', customerName: 'Biodeal', usualByCode: seed.usualByCode as Record<string, string> };
+      settle();
+      return { outbox: outbox.map((o) => ({ ...o.v })), today: seed.asOf, vendors: [...vendors], items: items.map((i) => ({ ...i })), waiting: [...waiting], slips: [...slips], inbox: [...inbox], syncText: 'not connected (demo)', customerName: 'Biodeal', usualByCode: seed.usualByCode as Record<string, string> };
     },
     async importPo(po, rows: ImportRow[]) {
       for (const r of rows) {
@@ -30,6 +59,43 @@ export function createDemoStore(): Store {
     async sendQuoteRequests(_po, ids) {
       ids.forEach((id) => (find(id).stage = 'quote_pending'));
       waiting.unshift({ id: `w${++n + 1}`, who: 'carton vendors', at: 'today, now', ids: [] });
+    },
+    async queueGmailDrafts(_po, ids, drafts) {
+      ids.forEach((id) => (find(id).stage = 'quote_pending'));
+      drafts.forEach((d) => addOut('quote_request', d));
+      waiting.unshift({ id: `w${++n + 1}`, who: 'carton vendors', at: 'today, now', ids: [] });
+    },
+    async editOutbox(id, patch) { move(id, ['draft_requested', 'gmail_draft'], { to: patch.to, subject: patch.subject, pendingSync: true }); },
+    async requestSend(id) { move(id, ['gmail_draft'], { status: 'send_requested', pendingSync: true }); },
+    async undoSend(id) { move(id, ['send_requested'], { status: 'gmail_draft', pendingSync: false }); },
+    async markSentViaGmail(id) { move(id, ['gmail_draft', 'send_requested', 'draft_missing'], { status: 'sent', sentVia: 'gmail_manual', pendingSync: false }); },
+    async recreateDraft(id) { move(id, ['draft_missing'], { status: 'draft_requested', pendingSync: true }); },
+    async cancelOutbox(id) { move(id, ['draft_requested', 'gmail_draft', 'draft_missing'], { status: 'cancelled' }); outbox = outbox.filter((o) => o.v.id !== id); },
+    async resolveConflict(id, keep) {
+      const o = out(id);
+      if (keep === 'app' && o.v.conflict) move(id, ['gmail_draft'], { to: o.v.conflict.to, subject: o.v.conflict.subject, html: o.v.conflict.html, conflict: null, pendingSync: true });
+      else move(id, ['gmail_draft'], { conflict: null });
+    },
+    async trackerItems(vendorKey) { return openFor(vendorKey).map((l) => ({ ...l })); },
+    async queueTrackerEmail(vendorKey, origin) {
+      const lines = openFor(vendorKey);
+      if (!lines.length) throw new Error('This vendor has no open items to track.');
+      const vendor = vendors.find((v) => v.key === vendorKey)!;
+      const made = lines.map((l) => ({ l, token: generateToken() }));
+      for (const m of made) await registerDemoLink(m.token, { kind: 'step', vendorKey, itemId: m.l.itemId, step: m.l.step, expiresAtMs: Date.parse(expiryFrom(Date.now())), usedAtMs: null });
+      addOut('other', { vendorKey, to: vendor.email, subject: `Your open jobs · ${lines.length} item${lines.length === 1 ? '' : 's'}`, html: trackerEmailHtml(vendor.name, businessName, made.map((m) => ({ code: m.l.code, desc: m.l.desc, qty: m.l.qty, dueText: fmt(m.l.due), step: m.l.step, url: vendorLink(origin, m.token) }))) });
+      return lines.length;
+    },
+    async createVendorSession(vendorKey, origin) {
+      const lines = openFor(vendorKey);
+      if (!lines.length) throw new Error('This vendor has no open items to track.');
+      const token = generateToken();
+      await registerDemoLink(token, { kind: 'session', vendorKey, itemId: null, step: null, expiresAtMs: Date.parse(expiryFrom(Date.now())), usedAtMs: null });
+      return { url: vendorLink(origin, token), count: lines.length };
+    },
+    async updateVendor(key, patch) {
+      const v = vendors.find((x) => x.key === key);
+      if (v) Object.assign(v, { name: patch.name, email: patch.email, phone: patch.phone || undefined, active: patch.active, slabs: patch.slabs });
     },
     async saveQuotes(qs) {
       for (const q of qs) {

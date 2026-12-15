@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Choice, Select } from './controls';
-import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
+import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Share2, Truck, Award as AwardI } from 'lucide-react';
 import { getSettings } from './settings';
 import { InstallCard } from './notify';
+import { OutboxCard } from './outbox';
 import { rateProgress } from './model';
 import { daysLate, isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import { stuckOf } from './tracker';
@@ -169,6 +170,7 @@ export function Today({ c }: { c: Ctx }) {
         <p className="sub">{late.length ? `${late.length} PO${late.length === 1 ? ' is' : 's are'} late${worst ? `, ${worst.id} is the oldest at ${worst.late} days` : ''}.` : 'Nothing is late today.'} {you.length === 0 ? 'Nothing needs a step from you.' : you.length === 1 ? '1 PO needs a step from you.' : `${you.length} POs need a step from you.`}</p>
       </header>
       <InstallCard />
+      <OutboxCard c={c} />
       <Delays c={c} />
       <div className="kpis" role="group" aria-label="Open POs at a glance">
         <button className="kpi" onClick={() => goto('open')}><b className="tn"><Num n={op.length} /></b><span>Open POs</span></button>
@@ -431,7 +433,7 @@ export function Vendors({ c }: { c: Ctx }) {
               <div><dt>Pieces to come</dt><dd>{its.reduce((a, i) => a + i.qty, 0).toLocaleString('en-IN')}</dd></div>
               <div><dt>Late</dt><dd className={lt.length ? 'late-t' : ''}>{lt.length ? `${lt.length} · ${avg}d avg` : 'None'}</dd></div>
             </dl>
-            <div className="vr-act"><button className="btn sm" disabled={!lt.length} title={lt.length ? undefined : 'Nothing is late for this vendor'} onClick={() => c.dlg({ t: 'remind', who: v.key })}><BellRing size={16} aria-hidden="true" />Draft reminder</button></div>
+            <div className="vr-act"><button className="btn sm" disabled={!its.some((i) => i.stage === 'in_production')} title={its.some((i) => i.stage === 'in_production') ? undefined : 'Nothing is in production for this vendor'} onClick={() => c.dlg({ t: 'tracker', vendor: v.key })}><Share2 size={16} aria-hidden="true" />Send tracker<span className="sr"> to {v.name}</span></button><button className="btn sm" disabled={!lt.length} title={lt.length ? undefined : 'Nothing is late for this vendor'} onClick={() => c.dlg({ t: 'remind', who: v.key })}><BellRing size={16} aria-hidden="true" />Draft reminder</button></div>
           </li>);
       })}</ul>
       <div style={{ marginTop: 16 }}><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>

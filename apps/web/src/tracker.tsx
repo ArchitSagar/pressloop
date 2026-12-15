@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowRight, Check, Lock, Search, Truck, X } from 'lucide-react';
+import { ArrowRight, Check, Lock, Search, Share2, Truck, X } from 'lucide-react';
 import { Select } from './controls';
 import { getSettings } from './settings';
 import type { Ctx } from './ctx';
@@ -78,6 +78,7 @@ export function Tracker({ c }: { c: Ctx }) {
         <Select id="tv" label="Vendor" className="vsel" value={vendor} onChange={setVendor} icon={<Truck size={16} aria-hidden="true" />}
           options={[{ value: 'all', label: 'All vendors' }, ...snap.vendors.map((v) => ({ value: v.key, label: v.name }))]} />
       </div>
+      {vendor !== 'all' && <p className="tolink"><button className="btn sm" onClick={() => c.dlg({ t: 'tracker', vendor })}><Share2 size={16} aria-hidden="true" />Send tracker to {c.m.vname(vendor)}</button></p>}
       {st === 'late' && <p className="tolink"><button className="link" onClick={() => { c.go('today'); setTimeout(() => { const el = document.getElementById('delays'); el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el?.querySelector<HTMLElement>('h2')?.focus(); }, 60); }}>See why each item is late, worst first, on Today<ArrowRight size={16} aria-hidden="true" /></button></p>}
       {stuckF && <div className="filters"><button className="chip" aria-pressed="true" onClick={() => setTf({ ...tf, stuck: '' })}>{stuckF}<X size={16} aria-hidden="true" /><span className="sr"> Clear this filter</span></button></div>}
       <p className="mut">{shown.length} item{shown.length === 1 ? '' : 's'}{shown.some((r) => r.late > 0) ? ` · ${shown.filter((r) => r.late > 0).length} late` : ''}</p>

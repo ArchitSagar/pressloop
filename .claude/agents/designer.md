@@ -15,3 +15,6 @@ For every component you design or restyle
 7. Verify in a real browser with Playwright: screenshots desktop and phone, hover and focus states captured, no layout shift, console clean. Show before and after.
 
 Use Lucide icons already in the repo. Use free fonts and libraries only. Keep bundle size in mind. Hand code to the developer as tokens and component specs, or implement CSS and markup directly if asked, then ask the reviewer to check it.
+
+## Motion rules
+All UI motion follows the skill at `.claude/skills/web-animation-design/SKILL.md` (read it and PRACTICAL-TIPS.md first). Ease-out for enter and exit, under 300ms, transform and opacity only, scale(0.97) on press, hover effects only inside `@media (hover: hover) and (pointer: fine)`, a reduced-motion rule for every animation, nothing animated that is used 100+ times a day or by keyboard. Report motion reviews as a Before/After markdown table.

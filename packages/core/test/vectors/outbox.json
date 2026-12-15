@@ -1,0 +1,293 @@
+{
+ "transitions": [
+  [
+   null,
+   "confirm",
+   "draft_requested"
+  ],
+  [
+   "draft_requested",
+   "created",
+   "gmail_draft"
+  ],
+  [
+   "gmail_draft",
+   "send",
+   "send_requested"
+  ],
+  [
+   "send_requested",
+   "undo",
+   "gmail_draft"
+  ],
+  [
+   "send_requested",
+   "sent_bridge",
+   "sent"
+  ],
+  [
+   "gmail_draft",
+   "sent_detected",
+   "sent"
+  ],
+  [
+   "send_requested",
+   "sent_detected",
+   "sent"
+  ],
+  [
+   "gmail_draft",
+   "missing",
+   "draft_missing"
+  ],
+  [
+   "send_requested",
+   "missing",
+   "draft_missing"
+  ],
+  [
+   "gmail_draft",
+   "mark_sent",
+   "sent"
+  ],
+  [
+   "send_requested",
+   "mark_sent",
+   "sent"
+  ],
+  [
+   "draft_missing",
+   "mark_sent",
+   "sent"
+  ],
+  [
+   "draft_missing",
+   "recreate",
+   "draft_requested"
+  ],
+  [
+   "draft_requested",
+   "cancel",
+   "cancelled"
+  ],
+  [
+   "gmail_draft",
+   "cancel",
+   "cancelled"
+  ],
+  [
+   "draft_missing",
+   "cancel",
+   "cancelled"
+  ],
+  [
+   "draft_requested",
+   "fail",
+   "failed"
+  ],
+  [
+   "gmail_draft",
+   "fail",
+   "failed"
+  ],
+  [
+   "send_requested",
+   "fail",
+   "failed"
+  ],
+  [
+   "draft_missing",
+   "fail",
+   "failed"
+  ]
+ ],
+ "matchSent": [
+  {
+   "name": "one match by thread",
+   "row": {
+    "threadId": "t1",
+    "to": "a@x.com",
+    "subject": "Quote PO1",
+    "createdMs": 1000
+   },
+   "candidates": [
+    {
+     "threadId": "t1",
+     "to": "a@x.com",
+     "subject": "Other",
+     "dateMs": 2000
+    }
+   ],
+   "expect": {
+    "kind": "one",
+    "at": 2000
+   }
+  },
+  {
+   "name": "one match by subject with Re prefix",
+   "row": {
+    "threadId": null,
+    "to": "a@x.com",
+    "subject": "Quote PO1",
+    "createdMs": 1000
+   },
+   "candidates": [
+    {
+     "threadId": "zz",
+     "to": "A Name <a@x.com>",
+     "subject": "Re:  quote po1",
+     "dateMs": 3000
+    }
+   ],
+   "expect": {
+    "kind": "one",
+    "at": 3000
+   }
+  },
+  {
+   "name": "none when different recipient",
+   "row": {
+    "threadId": "t1",
+    "to": "a@x.com",
+    "subject": "Quote PO1",
+    "createdMs": 1000
+   },
+   "candidates": [
+    {
+     "threadId": "t1",
+     "to": "b@x.com",
+     "subject": "Quote PO1",
+     "dateMs": 2000
+    }
+   ],
+   "expect": {
+    "kind": "none"
+   }
+  },
+  {
+   "name": "none when older than the draft",
+   "row": {
+    "threadId": "t1",
+    "to": "a@x.com",
+    "subject": "Quote PO1",
+    "createdMs": 5000
+   },
+   "candidates": [
+    {
+     "threadId": "t1",
+     "to": "a@x.com",
+     "subject": "Quote PO1",
+     "dateMs": 4000
+    }
+   ],
+   "expect": {
+    "kind": "none"
+   }
+  },
+  {
+   "name": "ambiguous with two",
+   "row": {
+    "threadId": "t1",
+    "to": "a@x.com",
+    "subject": "Quote PO1",
+    "createdMs": 1000
+   },
+   "candidates": [
+    {
+     "threadId": "t1",
+     "to": "a@x.com",
+     "subject": "Quote PO1",
+     "dateMs": 2000
+    },
+    {
+     "threadId": "t9",
+     "to": "a@x.com",
+     "subject": "RE: Quote PO1",
+     "dateMs": 2500
+    }
+   ],
+   "expect": {
+    "kind": "ambiguous",
+    "n": 2
+   }
+  },
+  {
+   "name": "different thread and different subject",
+   "row": {
+    "threadId": "t1",
+    "to": "a@x.com",
+    "subject": "Quote PO1",
+    "createdMs": 1000
+   },
+   "candidates": [
+    {
+     "threadId": "t2",
+     "to": "a@x.com",
+     "subject": "Hello",
+     "dateMs": 2000
+    }
+   ],
+   "expect": {
+    "kind": "none"
+   }
+  }
+ ],
+ "normSubject": [
+  [
+   "Quote PO1",
+   "quote po1"
+  ],
+  [
+   "Re: Quote PO1",
+   "quote po1"
+  ],
+  [
+   "RE: Fwd: re:  Quote   PO1 ",
+   "quote po1"
+  ],
+  [
+   "Fw: x",
+   "x"
+  ],
+  [
+   "Regarding PO",
+   "regarding po"
+  ],
+  [
+   "",
+   ""
+  ]
+ ],
+ "guard": [
+  [
+   0,
+   0,
+   false
+  ],
+  [
+   5,
+   5,
+   false
+  ],
+  [
+   6,
+   3,
+   false
+  ],
+  [
+   6,
+   4,
+   true
+  ],
+  [
+   10,
+   10,
+   true
+  ],
+  [
+   20,
+   1,
+   false
+  ]
+ ]
+}
