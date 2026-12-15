@@ -71,18 +71,31 @@ const check = (name, ok, detail = '') => { checks.push(ok); console.log(`${ok ? 
   check('push event shows a notification', shown.length === 1 && shown[0].title === payload.title && shown[0].body === payload.body && shown[0].tag === payload.tag, JSON.stringify(shown));
   check('notification carries the deep link', shown[0] && shown[0].url === '/#inbox');
 
-  // A hostile url in the payload must fall back to Today.
-  await client.send('ServiceWorker.deliverPushMessage', { origin: base, registrationId: regId, data: JSON.stringify({ title: 'x', body: 'y', url: 'https://evil.example/', tag: 'evil' }) });
-  const evil = await page.evaluate(async () => {
-    const r = await navigator.serviceWorker.ready;
-    for (let i = 0; i < 20; i++) {
-      const n = (await r.getNotifications({ tag: 'evil' }))[0];
-      if (n) return n.data.url;
-      await new Promise((res) => setTimeout(res, 150));
-    }
-    return null;
-  });
-  check('cross-origin url in a push is replaced by /#today', evil === '/#today', String(evil));
+  // A hostile url in the payload must fall back to Today. Backslash and tab variants are what browsers read as "//host".
+  const hostile = {
+    absolute: 'https://evil.example/', protocolRelative: '//evil.example/', backslash: '/\\evil.example/', slashBackslash: '/\\/evil.example/',
+    tab: '/\t/evil.example/', newline: '/\n/evil.example/', leadingTab: '\t//evil.example/', dotdot: '/../..//evil.example/', script: 'javascript:alert(1)',
+  };
+  for (const [name, url] of Object.entries(hostile)) {
+    await client.send('ServiceWorker.deliverPushMessage', { origin: base, registrationId: regId, data: JSON.stringify({ title: 'x', body: 'y', url, tag: 'evil-' + name }) });
+    const shownUrl = await page.evaluate(async (tag) => {
+      const r = await navigator.serviceWorker.ready;
+      for (let i = 0; i < 20; i++) {
+        const n = (await r.getNotifications({ tag }))[0];
+        if (n) return n.data.url;
+        await new Promise((res) => setTimeout(res, 150));
+      }
+      return null;
+    }, 'evil-' + name);
+    check(`hostile url "${name}" in a push is replaced by /#today`, shownUrl === '/#today', String(shownUrl));
+  }
+
+  // Only the home page may be stored as the shell, whatever else is opened under the worker.
+  await page.goto(base + '/v/AAAAAAAAAAAAAAAAAAAAAA');
+  await page.goto(base + '/some/other/page');
+  await page.goto(base + '/?demo');
+  const shellKeys = await page.evaluate(async () => (await (await caches.open('pl-shell-v1')).keys()).map((r) => new URL(r.url).pathname + new URL(r.url).search));
+  check('shell cache holds only the home page', shellKeys.length === 1 && shellKeys[0] === '/', JSON.stringify(shellKeys));
 
   // Offline: the shell still opens. One online visit under the worker's control fills the asset cache first.
   await page.reload();

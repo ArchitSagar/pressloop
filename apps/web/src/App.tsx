@@ -13,7 +13,7 @@ import { Insights, SheetPage, Settings } from './pages';
 import { useTheme } from './theme';
 import { refreshSubscription } from './pwa';
 import { GlobalSearch, SearchBar } from './search';
-import { MoreSheet, PageSkeleton } from './ui';
+import { endIntro, motion, MoreSheet, PageSkeleton } from './ui';
 
 /** Sections that sit behind More in the phone tab bar, so the bar keeps five tabs. */
 const MORE: View[] = ['sheet', 'vendors', 'insights', 'settings'];
@@ -36,11 +36,14 @@ function Login() {
   const magic = async () => {
     if (!email) { setMsg('Enter your email first.'); return; }
     setBusy(true);
-    const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } });
+    const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin, shouldCreateUser: false } });
     setBusy(false);
-    setOk(!error);
-    setSent(!error);
-    setMsg(error ? error.message : 'Check your email. Open the link, or type the 6-digit code below.');
+    // An address with no account gets the same answer as one with an account, so the form cannot be used to find out who has one.
+    const unknownAddress = !!error && /signups? not allowed|user not found/i.test(error.message);
+    const failed = !!error && !unknownAddress;
+    setOk(!failed);
+    setSent(!failed);
+    setMsg(failed ? error.message : 'Check your email. Open the link, or type the 6-digit code below.');
   };
   // The installed iPhone app cannot use the email link (it opens in Safari, which has its own storage), so the code is the way in there.
   const verify = async (e: React.FormEvent) => {
@@ -112,6 +115,9 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   const [busy, setBusy] = useState(0);
   const timer = useRef<number>();
   const mainRef = useRef<HTMLElement>(null);
+  // Motion: rows stagger in only on the first load of a session. After ~900ms the class goes and never comes back.
+  const [intro, setIntro] = useState(motion.intro);
+  useEffect(() => { if (!snap || !intro) return; const t = window.setTimeout(() => { endIntro(); setIntro(false); }, 900); return () => window.clearTimeout(t); }, [snap, intro]);
 
   const reload = useCallback(async () => { try { setSnap(await store.load()); setErr(''); } catch (e) { setErr((e as Error).message); } }, [store]);
   useEffect(() => { void reload(); }, [reload]);
@@ -165,7 +171,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <div className="app">
+      <div className={intro ? 'app intro' : 'app'}>
         <aside className="side">
           <a className="brand" href="#today" aria-label="PressLoop, go to Today" onClick={(e) => { e.preventDefault(); go('today'); }}><img className="logo" src="/favicon.svg" alt="" width={28} height={28} />PressLoop</a>
           <nav className="nav" aria-label="Main">{nav}</nav>
@@ -192,7 +198,7 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
         </div>
       </div>
       {busy > 0 && <div className="busy" role="status" aria-live="polite"><span className="spin" aria-hidden="true" />Saving, please wait…</div>}
-      {toast && <div id="toast" className="on" role="status"><span>{toast}</span></div>}
+      {toast && <div id="toast" key={toast} className="on" role="status"><span>{toast}</span></div>}
       <Dialogs c={c} d={dlg} />
       {searching && <GlobalSearch c={c} onClose={() => setSearching(false)} />}
       {more && <MoreSheet current={current} onClose={() => setMore(false)} onPick={(k) => { setMore(false); go(k as View); }}

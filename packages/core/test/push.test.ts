@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  NOTIFY_TYPES, buildPayload, classifyPushSupport, constantTimeEqual, installCardDismissed, normalizePrefs, planDeliveries, runDispatch, runTest, safeUrl,
+  MIN_SECRET_BYTES, NOTIFY_TYPES, buildPayload, classifyPushSupport, installCardDismissed, isAllowedPushEndpoint, isStrongSecret, normalizePrefs,
+  planDeliveries, runDispatch, runTest, safeUrl, secretMatches,
   type DispatchDb, type PendingNotification, type PushSender, type PushSub,
 } from '../src/push';
+import { corsHeaders } from '../src/cors';
 
 const T1 = 'tenant-1';
 const note = (over: Partial<PendingNotification> = {}): PendingNotification => ({
   id: 'n1', tenant_id: T1, kind: 'new_po', dedupe_key: 'po:1', title: 'New PO received', body: 'PO 4500 from Biodeal', url: '/#inbox', ...over,
 });
 const sub = (over: Partial<PushSub> = {}): PushSub => ({
-  id: 's1', tenant_id: T1, user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'k', auth: 'a', prefs: {}, revoked_at: null, ...over,
+  id: 's1', tenant_id: T1, user_id: 'u1', endpoint: 'https://fcm.googleapis.com/fcm/send/1', p256dh: 'k', auth: 'a', prefs: {}, revoked_at: null, ...over,
 });
 
 describe('prefs', () => {
@@ -32,6 +34,19 @@ describe('safeUrl', () => {
     ['/#po/4500', '/#po/4500'],
     ['https://evil.example/', '/#today'],
     ['//evil.example', '/#today'],
+    ['/\\evil.example', '/#today'],
+    ['/\\/evil.example', '/#today'],
+    ['/\tevil.example', '/#today'],
+    ['/\t/evil.example', '/#today'],
+    ['/\n/evil.example', '/#today'],
+    ['/\r/evil.example', '/#today'],
+    ['\t//evil.example', '/#today'],
+    [' //evil.example', '/#today'],
+    ['/%2F/evil.example', '/%2F/evil.example'],
+    ['/../..//evil.example', '/#today'],
+    ['///evil.example', '/#today'],
+    ['\\\\evil.example', '/#today'],
+    ['/#a\tb', '/#today'],
     ['javascript:alert(1)', '/#today'],
     [undefined, '/#today'],
     [42, '/#today'],
@@ -52,14 +67,14 @@ describe('buildPayload', () => {
 
 describe('planDeliveries', () => {
   it('routes one push per notification to each subscription', () => {
-    const plan = planDeliveries([note(), note({ id: 'n2', dedupe_key: 'po:2' })], [sub(), sub({ id: 's2', endpoint: 'e2' })]);
+    const plan = planDeliveries([note(), note({ id: 'n2', dedupe_key: 'po:2' })], [sub(), sub({ id: 's2', endpoint: 'https://web.push.apple.com/e2' })]);
     expect(plan.deliveries).toHaveLength(4);
     expect(plan.unrouted).toEqual([]);
   });
   it('respects each subscription toggles', () => {
     const plan = planDeliveries(
       [note({ kind: 'delay', id: 'd', dedupe_key: 'd1' })],
-      [sub({ prefs: { delay: false } }), sub({ id: 's2', endpoint: 'e2' })],
+      [sub({ prefs: { delay: false } }), sub({ id: 's2', endpoint: 'https://web.push.apple.com/e2' })],
     );
     expect(plan.deliveries.map((d) => d.sub.id)).toEqual(['s2']);
   });
@@ -106,12 +121,74 @@ describe('planDeliveries', () => {
   });
 });
 
-describe('constantTimeEqual', () => {
-  it('compares strings', () => {
-    expect(constantTimeEqual('abc', 'abc')).toBe(true);
-    expect(constantTimeEqual('abc', 'abd')).toBe(false);
-    expect(constantTimeEqual('abc', 'abcd')).toBe(false);
-    expect(constantTimeEqual('', '')).toBe(false);
+describe('isAllowedPushEndpoint', () => {
+  it.each([
+    'https://fcm.googleapis.com/fcm/send/abc:APA91b-_x',
+    'https://updates.push.services.mozilla.com/wpush/v2/gAAAA',
+    'https://web.push.apple.com/QGx',
+    'https://wns2-par02p.notify.windows.com/w/?token=BQYA',
+  ])('accepts %s', (u) => expect(isAllowedPushEndpoint(u)).toBe(true));
+  it.each([
+    ['http, not https', 'http://fcm.googleapis.com/fcm/send/1'],
+    ['an unknown host', 'https://push.example/1'],
+    ['a look-alike suffix', 'https://evilpush.apple.com.attacker.example/x'],
+    ['a prefix that is not a subdomain', 'https://notfcm.googleapis.com/x'],
+    ['another googleapis host', 'https://storage.googleapis.com/bucket/x'],
+    ['user info', 'https://fcm.googleapis.com@evil.example/x'],
+    ['user info before the real host', 'https://evil.example@fcm.googleapis.com/x'],
+    ['a port', 'https://fcm.googleapis.com:8443/x'],
+    ['an ip address', 'https://169.254.169.254/latest'],
+    ['localhost', 'https://localhost/x'],
+    ['a backslash host trick', 'https://evil.example\\@fcm.googleapis.com/x'],
+    ['whitespace', 'https://fcm.googleapis.com/x y'],
+    ['too long', 'https://fcm.googleapis.com/' + 'a'.repeat(2100)],
+    ['not a url', 'not a url'],
+    ['empty', ''],
+  ])('refuses %s', (_why, u) => expect(isAllowedPushEndpoint(u)).toBe(false));
+  it('refuses non-strings', () => {
+    expect(isAllowedPushEndpoint(undefined)).toBe(false);
+    expect(isAllowedPushEndpoint(7)).toBe(false);
+  });
+});
+
+describe('push hook secret', () => {
+  const strong = 'a'.repeat(MIN_SECRET_BYTES);
+  it('needs at least 32 bytes', () => {
+    expect(isStrongSecret(strong)).toBe(true);
+    expect(isStrongSecret('a'.repeat(MIN_SECRET_BYTES - 1))).toBe(false);
+    expect(isStrongSecret('')).toBe(false);
+    expect(isStrongSecret(undefined)).toBe(false);
+  });
+  it('counts bytes, not characters', () => expect(isStrongSecret('é'.repeat(16))).toBe(true));
+  it('matches only the same secret', async () => {
+    expect(await secretMatches(strong, strong)).toBe(true);
+    expect(await secretMatches('b'.repeat(MIN_SECRET_BYTES), strong)).toBe(false);
+    expect(await secretMatches(strong + 'x', strong)).toBe(false);
+  });
+  it('never matches an empty or missing value, even when the expected secret is empty', async () => {
+    expect(await secretMatches('', strong)).toBe(false);
+    expect(await secretMatches(null, strong)).toBe(false);
+    expect(await secretMatches('', '')).toBe(false);
+  });
+});
+
+describe('corsHeaders', () => {
+  const app = 'https://pressloop.example.workers.dev';
+  it('answers only the configured origin', () => {
+    expect(corsHeaders(app, app)?.['access-control-allow-origin']).toBe(app);
+    expect(corsHeaders(app, app + '/')?.['access-control-allow-origin']).toBe(app);
+  });
+  it('gives nothing to other origins, to no origin, or when none is configured', () => {
+    expect(corsHeaders('https://evil.example', app)).toBeNull();
+    expect(corsHeaders(null, app)).toBeNull();
+    expect(corsHeaders(app, '')).toBeNull();
+    expect(corsHeaders('null', app)).toBeNull();
+  });
+  it('varies on origin and allows only POST', () => {
+    const h = corsHeaders(app, app)!;
+    expect(h.vary).toBe('origin');
+    expect(h['access-control-allow-methods']).toBe('POST, OPTIONS');
+    expect(h['access-control-allow-origin']).not.toBe('*');
   });
 });
 
@@ -169,8 +246,8 @@ describe('runDispatch', () => {
     expect(log.sent).toEqual([]);
   });
   it('keeps a notification sent when one of two devices succeeds', async () => {
-    const { db, log } = fakeDb([note()], [sub(), sub({ id: 's2', endpoint: 'bad' })]);
-    await runDispatch(db, senderWith((e) => (e === 'bad' ? 500 : 201)).sender, 20);
+    const { db, log } = fakeDb([note()], [sub(), sub({ id: 's2', endpoint: 'https://updates.push.services.mozilla.com/bad' })]);
+    await runDispatch(db, senderWith((e) => (e.endsWith('/bad') ? 500 : 201)).sender, 20);
     expect(log.sent).toEqual(['n1']);
     expect(log.released).toEqual([]);
     expect(log.subs.sort()).toEqual(['s1:ok', 's2:fail']);
@@ -203,10 +280,36 @@ describe('runDispatch', () => {
   });
 });
 
+describe('endpoint re-check before sending', () => {
+  it('never calls out to a host that is not a push service and revokes the row', async () => {
+    const bad = sub({ endpoint: 'https://169.254.169.254/latest/meta-data' });
+    const { db, log } = fakeDb([note()], [bad]);
+    const { sender, calls } = senderWith(() => 201);
+    const r = await runDispatch(db, sender, 20);
+    expect(calls).toEqual([]);
+    expect(r).toMatchObject({ sent: 0, failed: 1, revoked: 1 });
+    expect(log.subs).toEqual(['s1:gone']);
+    expect(log.released).toEqual(['n1']);
+  });
+  it('still sends to the good device next to a bad one', async () => {
+    const { db, log } = fakeDb([note()], [sub({ id: 'bad', endpoint: 'http://localhost/x' }), sub()]);
+    const { sender, calls } = senderWith(() => 201);
+    await runDispatch(db, sender, 20);
+    expect(calls).toHaveLength(1);
+    expect(log.sent).toEqual(['n1']);
+  });
+  it('the test button also refuses a bad endpoint', async () => {
+    const { db } = fakeDb([], [sub({ endpoint: 'https://evil.example/x' })]);
+    const { sender, calls } = senderWith(() => 201);
+    expect((await runTest(db, sender, 'u1', '2026-12-15T10:00:00.000Z')).status).toBe('failed');
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('runTest', () => {
   it('sends only to the caller and ignores toggles', async () => {
     const prefs = Object.fromEntries(NOTIFY_TYPES.map((t) => [t, false]));
-    const { db } = fakeDb([], [sub({ prefs }), sub({ id: 's2', user_id: 'other', endpoint: 'e2' })]);
+    const { db } = fakeDb([], [sub({ prefs }), sub({ id: 's2', user_id: 'other', endpoint: 'https://web.push.apple.com/e2' })]);
     const { sender, calls } = senderWith(() => 201);
     const r = await runTest(db, sender, 'u1', '2026-12-15T10:00:30.000Z');
     expect(r).toEqual({ status: 'sent', sent: 1 });

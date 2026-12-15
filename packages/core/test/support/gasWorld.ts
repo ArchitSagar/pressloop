@@ -37,6 +37,7 @@ export class World {
   searches: string[] = [];
   requests = 0;
   pushSweeps = 0;
+  sweepHeaders: Record<string, string>[] = [];
   lockHeld = false;
   failPatch: ((path: string, body: Row) => boolean) | null = null;
   createDraftFails = false;
@@ -44,7 +45,7 @@ export class World {
   private ctx: Record<string, Fn>;
 
   constructor() {
-    const props: Record<string, string> = { SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_KEY: 'k', TENANT_ID: TENANT, PUSH_HOOK_SECRET: 's' };
+    const props: Record<string, string> = { SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_KEY: 'k', TENANT_ID: TENANT, PUSH_HOOK_SECRET: 's'.repeat(32) };
     const world = this;
     const sandbox = {
       console: { log() {}, warn() {}, error() {} },
@@ -78,7 +79,7 @@ export class World {
     this.requests++;
     const u = new URL(url);
     const respond = (code: number, body: unknown) => ({ getResponseCode: () => code, getContentText: () => (body === undefined ? '' : JSON.stringify(body)) });
-    if (u.pathname.startsWith('/functions/v1/')) { this.pushSweeps++; return respond(200, { sent: 0 }); }
+    if (u.pathname.startsWith('/functions/v1/')) { this.pushSweeps++; this.sweepHeaders.push(opts.headers); return respond(200, { sent: 0 }); }
     const table = this.tables[u.pathname.replace('/rest/v1/', '')];
     if (!table) return respond(404, { message: 'no table' });
     const prefer = opts.headers.Prefer ?? '';

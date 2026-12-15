@@ -22,9 +22,11 @@ async function trim(cache) {
 }
 
 async function navigate(request) {
+  // Only the home page is the shell. Other pages (a vendor link, an error page) must never overwrite it.
+  const cacheable = new URL(request.url).pathname === '/';
   try {
     const res = await fetch(request);
-    if (res.ok && !res.redirected) {
+    if (cacheable && res.ok && !res.redirected) {
       const copy = res.clone();
       caches.open(SHELL).then((c) => c.put('/', copy));
     }
@@ -56,8 +58,18 @@ self.addEventListener('fetch', (event) => {
   else if (url.pathname.startsWith('/assets/')) event.respondWith(asset(req));
 });
 
+// Same rule as safeUrl in packages/core/src/push.ts. The URL parser decides, so "/\\evil.example" and "/<tab>/evil.example"
+// (which browsers read as "//evil.example") are refused.
 function sameOriginPath(value) {
-  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/#today';
+  const fallback = '/#today';
+  if (typeof value !== 'string' || value.length > 200 || !value.startsWith('/') || /[\u0000-\u0020\u007f\\]/.test(value)) return fallback;
+  try {
+    const parsed = new URL(value, self.location.origin);
+    const path = parsed.pathname + parsed.search + parsed.hash;
+    return parsed.origin === self.location.origin && !path.startsWith('//') ? path : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 async function show(event) {

@@ -32,9 +32,37 @@ export function normalizePrefs(raw: unknown): NotifyPrefs {
   return out;
 }
 
-/** Only same-origin hash routes may be opened from a notification. */
+const URL_BASE = 'https://pressloop.invalid';
+// Characters the URL parser would silently drop or rewrite (tab, newline, backslash) are how "/\\evil.example" and
+// "/<tab>/evil.example" turn into "//evil.example". A real route never contains them.
+const UNSAFE_URL_CHARS = /[\u0000-\u0020\u007f\\]/;
+
+/** Only a path on this site may be opened from a notification. The browser's own URL parser has the final say. */
 export function safeUrl(url: unknown): string {
-  return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') ? url : FALLBACK_URL;
+  if (typeof url !== 'string' || url.length > 200 || !url.startsWith('/') || UNSAFE_URL_CHARS.test(url)) return FALLBACK_URL;
+  try {
+    const parsed = new URL(url, URL_BASE);
+    const path = parsed.pathname + parsed.search + parsed.hash;
+    return parsed.origin === URL_BASE && path.startsWith('/') && !path.startsWith('//') ? path : FALLBACK_URL;
+  } catch {
+    return FALLBACK_URL;
+  }
+}
+
+const PUSH_HOSTS = ['push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
+const MAX_ENDPOINT = 2048;
+
+/**
+ * Browsers hand out subscription endpoints on the push services' own hosts. Anything else is someone trying to make the
+ * server call an address of their choosing, so it is never contacted. Keep in step with push_subscriptions_endpoint_ck.
+ */
+export function isAllowedPushEndpoint(endpoint: unknown): boolean {
+  if (typeof endpoint !== 'string' || endpoint.length > MAX_ENDPOINT || /[\u0000-\u0020\u007f\\]/.test(endpoint)) return false;
+  let u: URL;
+  try { u = new URL(endpoint); } catch { return false; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) return false;
+  const host = u.hostname;
+  return host === 'fcm.googleapis.com' || PUSH_HOSTS.some((h) => host === h || host.endsWith('.' + h));
 }
 
 export interface PendingNotification {
@@ -122,11 +150,21 @@ export function planDeliveries(pending: PendingNotification[], subs: PushSub[]):
   return { deliveries, unrouted: unique.filter((n) => !routed.has(n.id)).map((n) => n.id), duplicates };
 }
 
-/** Compares secrets without stopping at the first different character. */
-export function constantTimeEqual(a: string, b: string): boolean {
-  if (!a || a.length !== b.length) return false;
+export const MIN_SECRET_BYTES = 32;
+
+export const isStrongSecret = (secret: unknown): secret is string =>
+  typeof secret === 'string' && new TextEncoder().encode(secret).length >= MIN_SECRET_BYTES;
+
+async function sha256(text: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+}
+
+/** Compares SHA-256 digests, so the time taken does not depend on how much of the secret was right or on its length. */
+export async function secretMatches(provided: string | null | undefined, expected: string): Promise<boolean> {
+  if (!provided || !expected) return false;
+  const [a, b] = await Promise.all([sha256(provided), sha256(expected)]);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
   return diff === 0;
 }
 
@@ -184,7 +222,9 @@ export interface PushSender {
 
 export interface DispatchResult { sent: number; failed: number; revoked: number; summarized: number }
 
+/** 410 is what a push service says for a dead subscription; it is also what a row pointing at a foreign host earns. */
 async function statusOf(sender: PushSender, d: Delivery): Promise<number> {
+  if (!isAllowedPushEndpoint(d.sub.endpoint)) return 410;
   const urgent = !d.summary && d.payload.type === 'new_po';
   try {
     return await sender.send(d.sub, JSON.stringify(d.payload), { ttl: 86_400, urgency: urgent ? 'high' : 'normal' });

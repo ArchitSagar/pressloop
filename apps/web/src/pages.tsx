@@ -24,7 +24,7 @@ function Bars({ rows, tone = 'var(--brand)', onPick, label }: { rows: { k: strin
         <li key={r.k}>
           <button className="cbar" onClick={() => onPick(r.k)}>
             <span className="lbl">{r.k}</span>
-            <span className="trk"><span className="fill" style={{ width: `${(r.n / mx) * 100}%`, background: tone }} /></span>
+            <span className="trk"><span className="fill" style={{ '--k': Math.max(0.01, r.n / mx), background: tone } as React.CSSProperties} /></span>
             <span className="n">{r.n}{r.sub ? <small>{r.sub}</small> : null}</span>
             <ArrowRight size={16} aria-hidden="true" className="go" />
           </button>

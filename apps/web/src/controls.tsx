@@ -65,7 +65,7 @@ export function Select({ id, value, options, onChange, label, className = '', ic
   const uid = useId();
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
-  const [pos, setPos] = useState({ top: 0, left: 0, width: 0, up: false });
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 0, up: false, originX: 0 });
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const cur = options.find((o) => o.value === value);
@@ -75,7 +75,9 @@ export function Select({ id, value, options, onChange, label, className = '', ic
     const need = Math.min(options.length * 44 + 8, 280);
     const up = r.bottom + need > innerHeight - 8 && r.top > need;
     const w = Math.max(r.width, 180);
-    setPos({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, up });
+    const left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+    // The list grows out of the trigger: origin is the trigger's centre, on the edge that touches it.
+    setPos({ top: up ? r.top - 4 : r.bottom + 4, left, width: w, up, originX: r.left + r.width / 2 - left });
     setHi(Math.max(0, options.findIndex((o) => o.value === value)));
     setOpen(true);
   };
@@ -112,7 +114,7 @@ export function Select({ id, value, options, onChange, label, className = '', ic
       </button>
       {open && (
         <ul ref={list} id={uid} role="listbox" tabIndex={-1} aria-label={label} aria-activedescendant={`${uid}-${hi}`} className="pop" onKeyDown={key}
-          style={{ left: pos.left, minWidth: pos.width, ...(pos.up ? { bottom: innerHeight - pos.top } : { top: pos.top }) }}>
+          style={{ left: pos.left, minWidth: pos.width, ...(pos.up ? { bottom: innerHeight - pos.top } : { top: pos.top }), ...({ '--origin': `${Math.round(pos.originX)}px ${pos.up ? '100%' : '0'}` } as React.CSSProperties) }}>
           {options.map((o, n) => (
             <li key={o.value} id={`${uid}-${n}`} role="option" aria-selected={o.value === value} className={n === hi ? 'hi' : ''}
               onPointerEnter={() => setHi(n)} onClick={() => choose(o.value)}>

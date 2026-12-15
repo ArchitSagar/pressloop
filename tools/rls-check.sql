@@ -1,4 +1,4 @@
--- RLS and rule check for migrations 10 (Gmail drafts) and 11 (vendor step links).
+-- RLS and rule check for migrations 09 (push), 10 (Gmail drafts) and 11 (vendor step links).
 -- Run against the live TEST project with the SQL editor or psql as the postgres role:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tools/rls-check.sql
 -- Everything runs inside one transaction that is rolled back at the end, so no row remains.
@@ -208,6 +208,83 @@ reset role;
 -- phone is optional and digits only
 select pg_temp.rows('vendor phone can be set', $$update vendors set phone = '919876543210' where id = 'a3000000-0000-0000-0000-000000000001'$$, 1);
 select pg_temp.denied('vendor phone must be digits with country code', $$update vendors set phone = 'call me' where id = 'a3000000-0000-0000-0000-000000000001'$$);
+
+-- ---------- migration 09: push ----------
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a1000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"a1000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+insert into push_subscriptions (id, tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id, platform, user_agent)
+  values ('a9000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-00000000000a', 'a1000000-0000-0000-0000-000000000001',
+          'https://fcm.googleapis.com/fcm/send/abc:APA91b-_x', 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM', 'tBHItJI5svbpez7KI4CCXg', 'BPwmK7Gr', 'android', 'Mozilla/5.0');
+select pg_temp.pass('owner registers a device on a real push host');
+select pg_temp.denied('a push endpoint on any other host is refused', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','a1000000-0000-0000-0000-000000000001','https://internal.example/x','BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+select pg_temp.denied('http endpoints are refused', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','a1000000-0000-0000-0000-000000000001','http://fcm.googleapis.com/fcm/send/x','BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+select pg_temp.denied('a look-alike host is refused', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','a1000000-0000-0000-0000-000000000001','https://fcm.googleapis.com.evil.example/x','BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+select pg_temp.denied('user info in the endpoint is refused', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','a1000000-0000-0000-0000-000000000001','https://evil.example@fcm.googleapis.com/x','BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+select pg_temp.denied('another googleapis host is refused', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','a1000000-0000-0000-0000-000000000001','https://storage.googleapis.com/bucket/x','BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+select pg_temp.denied('an endpoint over 2048 characters is refused', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','a1000000-0000-0000-0000-000000000001','https://fcm.googleapis.com/' || repeat('a', 2100),'BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+select pg_temp.denied('a long user agent is refused', $$update push_subscriptions set user_agent = repeat('x', 301)$$);
+select pg_temp.denied('a huge prefs object is refused', $$update push_subscriptions set prefs = jsonb_build_object('a', repeat('x', 2000))$$);
+select pg_temp.denied('junk keys are refused', $$update push_subscriptions set auth = 'not base64url!!'$$);
+select pg_temp.denied('the endpoint cannot be switched to a foreign host later', $$update push_subscriptions set endpoint = 'https://evil.example/x'$$);
+select pg_temp.rows('a person switches their own alerts', $$update push_subscriptions set prefs = '{"delay": false}'::jsonb where id = 'a9000000-0000-0000-0000-000000000001'$$, 1);
+select pg_temp.denied('a person cannot write delivery bookkeeping (fail_count)', $$update push_subscriptions set fail_count = 0$$);
+select pg_temp.denied('a person cannot write delivery bookkeeping (last_ok_at)', $$update push_subscriptions set last_ok_at = now()$$);
+select pg_temp.denied('a person cannot move a device to another tenant', $$update push_subscriptions set tenant_id = 'b0000000-0000-0000-0000-00000000000b'$$);
+select pg_temp.denied('members cannot read push_error', $$select push_error from notifications$$);
+select pg_temp.denied('select * on notifications is refused too', $$select * from notifications$$);
+select pg_temp.pass('members can read the notification columns the app uses') from (select count(title) + count(body) + count(url) + count(sent_at) as n from notifications) q;
+select set_config('request.jwt.claim.sub', 'a2000000-0000-0000-0000-000000000002', true);
+select pg_temp.eq('another member cannot see this device', (select count(*)::text from push_subscriptions), '0');
+select set_config('request.jwt.claim.sub', 'b1000000-0000-0000-0000-000000000001', true);
+select pg_temp.eq('another business cannot see this device', (select count(*)::text from push_subscriptions), '0');
+select pg_temp.denied('another business cannot register a device in this tenant', $$insert into push_subscriptions (tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values ('a0000000-0000-0000-0000-00000000000a','b1000000-0000-0000-0000-000000000001','https://fcm.googleapis.com/fcm/send/b','BNcRdreALRFXTkOOUHK1EtK2','tBHItJI5svbpez7KI4CCXg','k')$$);
+reset role;
+
+-- notification links are paths on this site and nothing else
+select pg_temp.denied('url // is refused', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u1','t','b','//evil.example')$$);
+select pg_temp.denied('url /backslash is refused', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u2','t','b', '/' || chr(92) || 'evil.example')$$);
+select pg_temp.denied('url /tab/ is refused', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u3','t','b', '/' || chr(9) || '/evil.example')$$);
+select pg_temp.denied('url with a newline is refused', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u4','t','b', '/' || chr(10) || '/evil.example')$$);
+select pg_temp.denied('absolute url is refused', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u5','t','b','https://evil.example')$$);
+select pg_temp.denied('javascript url is refused', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u6','t','b','javascript:alert(1)')$$);
+select pg_temp.rows('a hash route is accepted', $$insert into notifications (tenant_id, kind, dedupe_key, title, body, url) values ('a0000000-0000-0000-0000-00000000000a','test','u7','t','b','/#po/BTPO260005')$$, 1);
+
+-- giving up: a notification tried 3 times leaves the queue with a reason
+insert into notifications (id, tenant_id, kind, dedupe_key, title, body, attempts, claimed_at, push_error) values
+  ('aa000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-00000000000a', 'test', 'dead-1', 't', 'b', 3, now() - interval '10 minutes', 'push_failed'),
+  ('aa000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-00000000000a', 'test', 'live-1', 't', 'b', 0, null, null);
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+set local role service_role;
+select pg_temp.eq('claim returns only the notification that still has tries left', (select string_agg(dedupe_key, ',') from claim_notifications(10) where dedupe_key in ('dead-1', 'live-1')), 'live-1');
+select pg_temp.eq('the exhausted notification is closed as gave_up', (select push_error || '/' || (sent_at is not null)::text from notifications where dedupe_key = 'dead-1'), 'gave_up/true');
+select pg_temp.eq('claim counts the attempt', (select attempts::text from notifications where dedupe_key = 'live-1'), '1');
+select pg_temp.eq('a second claim does not hand out the same row inside 5 minutes', (select count(*)::text from claim_notifications(10) where dedupe_key = 'live-1'), '0');
+reset role;
+
+-- devices of removed members are not notified
+insert into push_subscriptions (id, tenant_id, user_id, endpoint, p256dh, auth, vapid_key_id) values
+  ('a9000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-00000000000a', 'a2000000-0000-0000-0000-000000000002', 'https://web.push.apple.com/staff', 'BNcRdreALRFXTkOOUHK1EtK2', 'tBHItJI5svbpez7KI4CCXg', 'k'),
+  ('a9000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-00000000000a', 'b1000000-0000-0000-0000-000000000001', 'https://web.push.apple.com/notmember', 'BNcRdreALRFXTkOOUHK1EtK2', 'tBHItJI5svbpez7KI4CCXg', 'k');
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+set local role service_role;
+select pg_temp.eq('targets are members only (a user who is not in the business is skipped)', (select count(*)::text from push_targets_for_tenants(array['a0000000-0000-0000-0000-00000000000a']::uuid[])), '2');
+select pg_temp.eq('targets for one user need membership too', (select count(*)::text from push_targets_for_user('b1000000-0000-0000-0000-000000000001')), '0');
+reset role;
+delete from tenant_members where user_id = 'a2000000-0000-0000-0000-000000000002';
+select pg_temp.eq('removing a member revokes their devices', (select (revoked_at is not null)::text from push_subscriptions where id = 'a9000000-0000-0000-0000-000000000002'), 'true');
+select pg_temp.eq('the row is kept, not deleted', (select count(*)::text from push_subscriptions where id = 'a9000000-0000-0000-0000-000000000002'), '1');
+set local role service_role;
+select pg_temp.eq('the removed member gets no push', (select count(*)::text from push_targets_for_tenants(array['a0000000-0000-0000-0000-00000000000a']::uuid[])), '1');
+reset role;
+set local role authenticated;
+select pg_temp.denied('users cannot run push_targets_for_tenants', $$select * from push_targets_for_tenants(array['a0000000-0000-0000-0000-00000000000a']::uuid[])$$);
+select pg_temp.denied('users cannot run claim_notifications', $$select * from claim_notifications(5)$$);
+reset role;
+set local role anon;
+select pg_temp.denied('anon cannot read push_subscriptions', $$select 1 from push_subscriptions$$);
+select pg_temp.denied('anon cannot read notifications', $$select 1 from notifications$$);
+reset role;
 
 select count(*) || ' checks passed' as summary from results;
 rollback;

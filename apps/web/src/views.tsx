@@ -24,7 +24,7 @@ const TODO_ICON: Record<string, ReactNode> = { '✉': <Mail size={18} />, '✎':
 const bar = (rows: [string, number][], col?: string) => {
   const mx = Math.max(1, ...rows.map((r) => r[1]));
   return rows.map((r) => (
-    <div className="bar" key={r[0]}><span className="lbl">{r[0]}</span><span className="trk"><span className="fill" style={{ display: 'block', width: `${(r[1] / mx) * 100}%`, background: col }} /></span><span className="n">{r[1]}</span></div>
+    <div className="bar" key={r[0]}><span className="lbl">{r[0]}</span><span className="trk"><span className="fill" style={{ '--k': Math.max(0.01, r[1] / mx), background: col } as React.CSSProperties} /></span><span className="n">{r[1]}</span></div>
   ));
 };
 

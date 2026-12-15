@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellOff, BellRing, Check, Download, Send, Share, Smartphone, SquarePlus, X } from 'lucide-react';
 import { NOTIFY_INFO, NOTIFY_TYPES, normalizePrefs, type NotifyPrefs, type NotifyType } from '@pressloop/core';
+import { exitThen } from './ui';
 import { dismissInstallCard, installCardHidden, notificationPermission, pushSupport, useInstall, type PushApi, type TestOutcome } from './pwa';
 
 /** Three steps for iOS, each with a small picture built from the same icons the phone shows. */
@@ -43,12 +44,13 @@ export function InstallGuide() {
 export function InstallCard() {
   const inst = useInstall();
   const [hidden, setHidden] = useState(installCardHidden);
+  const card = useRef<HTMLElement>(null);
   if (inst.installed || hidden || (inst.platform !== 'android' && inst.platform !== 'ios')) return null;
   return (
-    <aside className="icard" aria-label="Install PressLoop">
+    <aside className="icard" aria-label="Install PressLoop" ref={card}>
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
         <h2><Smartphone size={20} aria-hidden="true" />Put PressLoop on your Home Screen</h2>
-        <button className="ib" aria-label="Hide this for 2 weeks" onClick={() => { dismissInstallCard(); setHidden(true); }}><X size={20} aria-hidden="true" /></button>
+        <button className="ib" aria-label="Hide this for 2 weeks" onClick={() => { dismissInstallCard(); exitThen(card.current, () => setHidden(true)); }}><X size={20} aria-hidden="true" /></button>
       </div>
       <p className="mut">Opens like an app and can alert you when a PO arrives or something runs late.</p>
       <InstallGuide />

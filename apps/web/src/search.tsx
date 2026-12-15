@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarCheck, FileText, Inbox as InboxIcon, ListChecks, Package, Search as SearchIcon, Settings as SettingsIcon, Table2, BarChart3, Truck, Mail, X } from 'lucide-react';
 import type { Ctx, View } from './ctx';
+import { exitThen } from './ui';
 
 interface Hit { id: string; group: string; title: string; sub: string; icon: ReactNode; run: () => void }
 
@@ -84,6 +85,7 @@ export function GlobalSearch({ c, onClose }: { c: Ctx; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [q, setQ] = useState('');
   const [cur, setCur] = useState(0);
+  const close = useCallback(() => exitThen(ref.current, onClose), [onClose]);
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); }, []);
   const hits = useHits(c, q, onClose);
   useEffect(() => setCur(0), [q]);
@@ -93,11 +95,11 @@ export function GlobalSearch({ c, onClose }: { c: Ctx; onClose: () => void }) {
     else if (e.key === 'Enter' && hits[cur]) { e.preventDefault(); hits[cur]!.run(); }
   };
   return (
-    <dialog ref={ref} className="gsd" aria-label="Search PressLoop" onClose={onClose} onCancel={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="gsd" aria-label="Search PressLoop" onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
       <div className="gsbox"><SearchIcon size={20} aria-hidden="true" />
         <input autoFocus role="combobox" aria-expanded="true" aria-controls="gs-list" aria-activedescendant={hits[cur] ? `gs-opt-${cur}` : undefined}
           aria-label="Search POs, item codes, descriptions, vendors and emails" placeholder={PLACEHOLDER} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} autoComplete="off" />
-        <button className="ib" aria-label="Close search" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
+        <button className="ib" aria-label="Close search" onClick={close}><X size={20} aria-hidden="true" /></button></div>
       <List hits={hits} cur={cur} setCur={setCur} q={q} id="gs" />
     </dialog>
   );

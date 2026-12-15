@@ -89,6 +89,18 @@ function htmlToPlain(html) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
+/** One plain address and nothing else: no list, no display name, no search words, no line breaks. */
+function isPlainAddress(value) {
+  var s = String(value === null || value === undefined ? '' : value);
+  return s.length <= 254 && /^[A-Za-z0-9._%+\-']+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+$/.test(s);
+}
+
+/** The first plain address inside a header value such as 'Name <a@b.com>', or null. Used to build a Gmail search. */
+function bareAddress(value) {
+  var m = /[A-Za-z0-9._%+\-']+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+/.exec(String(value === null || value === undefined ? '' : value));
+  return m ? m[0] : null;
+}
+
 function audit(action, outboxId, detail) {
   rest('post', '/rest/v1/audit_log', { tenant_id: CFG().tenant, actor: null, action: action, entity: 'email_outbox', entity_id: outboxId, detail: detail || {} });
 }
@@ -112,14 +124,16 @@ function hourKey() {
  * Replies to the vendor are not candidates: their To is us, so the recipient test in matchSent drops them.
  */
 function sentCandidates(row) {
+  var address = bareAddress(row.to_email);
+  if (!address) throw new Error('The recipient is not a plain email address');
   var after = Math.floor(Date.parse(row.created_at) / 1000);
   var out = [];
-  GmailApp.search('in:sent to:' + row.to_email + ' after:' + after).forEach(function (thread) {
+  GmailApp.search('in:sent to:' + address + ' after:' + after).forEach(function (thread) {
     thread.getMessages().forEach(function (m) {
       out.push({ threadId: thread.getId(), to: m.getTo(), subject: m.getSubject(), dateMs: m.getDate().getTime() });
     });
   });
-  return matchSent({ threadId: row.gmail_thread_id || null, to: row.to_email, subject: row.subject, createdMs: Date.parse(row.created_at) }, out);
+  return matchSent({ threadId: row.gmail_thread_id || null, to: address, subject: row.subject, createdMs: Date.parse(row.created_at) }, out);
 }
 
 function recordFailure(row, e) {
@@ -137,6 +151,11 @@ function recordFailure(row, e) {
 
 /** Creates the draft, or adopts one a crashed earlier run already made. Returns true when a notification was queued. */
 function createOrAdopt(row, taken, map) {
+  if (!isPlainAddress(row.to_email)) {
+    var refused = patchOutbox(row.id, 'status=eq.draft_requested', { status: 'failed', error: 'The recipient is not a single plain email address.' });
+    if (refused) audit('outbox.failed', row.id, { error: 'bad recipient' });
+    return false;
+  }
   var draft = null;
   if (row.claimed_at) {
     var candidates = Object.keys(map).filter(function (id) { return !taken[id]; }).filter(function (id) {

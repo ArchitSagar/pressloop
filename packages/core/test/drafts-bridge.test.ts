@@ -235,3 +235,63 @@ describe('outboxTick', () => {
     expect(w.run('htmlToPlain', '<p>Hi</p><a href="https://app.test/v/abc" style="x">Tap when done: Printed</a>')).toContain('Tap when done: Printed: https://app.test/v/abc');
   });
 });
+
+describe('Push.gs', () => {
+  it.each([
+    ['/#today', true],
+    ['/#po/BTPO260005', true],
+    ['/?x=1&y=2#tracker', true],
+    ['//evil.example', false],
+    ['/\\evil.example', false],
+    ['/\t/evil.example', false],
+    ['/\n/evil.example', false],
+    ['/ /evil.example', false],
+    ['https://evil.example', false],
+    ['javascript:alert(1)', false],
+    ['', false],
+    [undefined, false],
+    ['/' + 'a'.repeat(300), false],
+  ])('isSafeAppPath(%j) is %s', (url, ok) => {
+    expect(new World().run('isSafeAppPath', url)).toBe(ok);
+  });
+
+  it('stores a hostile url as /#today', () => {
+    const w = new World();
+    w.run('notify', 'draft_attention', 'T', 'B', '/\\evil.example', 'k1');
+    w.run('notify', 'draft_attention', 'T', 'B', '//evil.example', 'k2');
+    expect(w.tables.notifications!.map((n) => n.url)).toEqual(['/#today', '/#today']);
+  });
+
+  it('calls push-dispatch with the hook secret only, never the service key', () => {
+    const w = new World();
+    w.run('pushSweep');
+    expect(w.sweepHeaders).toHaveLength(1);
+    expect(Object.keys(w.sweepHeaders[0]!).map((k) => k.toLowerCase())).toEqual(['x-push-secret']);
+    expect(JSON.stringify(w.sweepHeaders)).not.toContain('"k"');
+  });
+});
+
+describe('Drafts.gs addresses', () => {
+  it.each(['one@vendor.test', 'a.b+c@x.co.in'])('accepts %s', (a) => expect(new World().run('isPlainAddress', a)).toBe(true));
+  it.each(['a@b.test, c@d.test', 'a@b.test OR in:anywhere', 'Name <a@b.test>', 'a@b.test\r\nBcc: x@y.test', '', 'nobody', 'a@b'])('refuses %j', (a) => {
+    expect(new World().run('isPlainAddress', a)).toBe(false);
+  });
+  it('fails a queued email whose address is not a single plain address, without touching Gmail', () => {
+    const w = new World();
+    const r = w.queue({ to_email: 'a@vendor.test, b@other.test' });
+    runThreeTimes(w);
+    expect(w.drafts.size).toBe(0);
+    expect(w.row(String(r.id))).toMatchObject({ status: 'failed' });
+    expect(w.searches).toEqual([]);
+  });
+  it('searches Sent with the bare address, even when Gmail rewrote To as "Name <address>"', () => {
+    const w = new World();
+    const r = w.queue();
+    w.run('outboxTick');
+    const draftId = String(w.row(String(r.id)).gmail_draft_id);
+    Object.assign(w.row(String(r.id)), { to_email: 'Vendor One <v1@vendor.test> OR in:anywhere' });
+    w.gmailSend(draftId);
+    w.run('outboxTick');
+    expect(w.searches.at(-1)).toMatch(/^in:sent to:v1@vendor\.test after:\d+$/);
+  });
+});

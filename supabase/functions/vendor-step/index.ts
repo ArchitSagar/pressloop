@@ -5,6 +5,7 @@
 // Deploy with --no-verify-jwt: vendors have no login, the 128-bit token is the credential.
 // Secrets: APP_ORIGIN (for example https://pressloop.example.workers.dev). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { corsHeaders } from '../../../packages/core/src/cors.ts';
 import {
   createRateLimiter, handleVendorStep,
   type CommitStatus, type ItemFacts, type LookupResult, type VendorStepPorts,
@@ -14,15 +15,8 @@ const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE
 const limiter = createRateLimiter(30, 60_000);
 const MAX_BODY = 2048;
 
-const origin = Deno.env.get('APP_ORIGIN') ?? '';
-const cors = {
-  'access-control-allow-origin': origin,
-  'access-control-allow-methods': 'POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, apikey, authorization',
-  vary: 'origin',
-  'cache-control': 'no-store',
-  'referrer-policy': 'no-referrer',
-};
+const appOrigin = Deno.env.get('APP_ORIGIN') ?? '';
+const plain = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
 
 const ports: VendorStepPorts = {
   async lookup(hash): Promise<LookupResult | null> {
@@ -48,8 +42,9 @@ const ports: VendorStepPorts = {
 };
 
 Deno.serve(async (req) => {
+  const cors = { ...plain, ...(corsHeaders(req.headers.get('origin'), appOrigin) ?? {}) };
   const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'content-type': 'application/json' } });
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method === 'OPTIONS') return new Response(null, { status: cors['access-control-allow-origin'] ? 204 : 403, headers: cors });
   try {
     let body: unknown = null;
     if (req.method === 'POST') {

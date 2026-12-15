@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Info, PauseCircle, X } from 'lucide-react';
 import { fmt, KN, stepNames, type Job, type Model, type PoInfo } from './model';
 import type { UItem } from './store';
@@ -78,41 +78,69 @@ export function PoCard({ p, m, onOpen }: { p: PoInfo; m: Model; onOpen: (id: str
   );
 }
 
+/* ---------- Motion helpers. Rules in docs/design/motion-audit.md ---------- */
+
+export const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const INTRO_KEY = 'pl-intro';
+/** True only for the first app load of a browser session: row stagger and count-up play then, never on later visits. */
+export const motion = { intro: (() => { try { return !sessionStorage.getItem(INTRO_KEY); } catch { return false; } })() };
+export function endIntro() { motion.intro = false; try { sessionStorage.setItem(INTRO_KEY, '1'); } catch { /* private mode */ } }
+
+/** Play the element's exit animation (CSS on [data-closing]) and then run done. Immediate with reduced motion. */
+export function exitThen(el: HTMLElement | null, done: () => void) {
+  if (el?.hasAttribute('data-closing')) return; // already leaving
+  if (!el || still()) { done(); return; }
+  el.setAttribute('data-closing', '');
+  let fired = false;
+  const fin = () => { if (fired) return; fired = true; el.removeEventListener('animationend', onEnd); done(); };
+  const onEnd = (e: AnimationEvent) => { if (e.target === el) fin(); };
+  el.addEventListener('animationend', onEnd);
+  window.setTimeout(fin, 260); // in case the animation never runs (hidden element, old browser)
+}
+
+/** Dialog that plays its exit on Close, Esc and backdrop click. Footer buttons that unmount it directly close instantly. */
 export function Dlg({ title, children, foot, onClose }: { title: string; children: ReactNode; foot: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const close = useCallback(() => exitThen(ref.current, onClose), [onClose]);
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal();
     (d.querySelector<HTMLElement>('[data-autofocus]') ?? d.querySelector<HTMLElement>('#dlgt'))?.focus();
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby="dlgt" onClose={onClose} onCancel={onClose}>
-      <div className="dh"><h2 id="dlgt" tabIndex={-1}>{title}</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
+    <dialog ref={ref} aria-labelledby="dlgt" onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }}>
+      <div className="dh"><h2 id="dlgt" tabIndex={-1}>{title}</h2><button type="button" className="ib" aria-label="Close" onClick={close}><X size={20} aria-hidden="true" /></button></div>
       <div className="db">{children}</div>
       <div className="df">{foot}</div>
     </dialog>
   );
 }
 
-const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** A number that counts to its new value in 220 ms. Tabular figures keep the width steady. */
+/**
+ * A number that counts to its new value in 220 ms (ease-out cubic). It counts up from 0 only on the first load of a
+ * session; on later visits it shows the value at once, and it animates only when the value changes in front of you.
+ * Frames write textContent directly, so React does not re-render 13 times per count. Tabular figures keep the width steady.
+ */
 export function Num({ n }: { n: number }) {
-  const [v, setV] = useState(() => (still() ? n : 0));
-  const from = useRef(v);
-  useEffect(() => {
-    const a = from.current;
-    if (still() || a === n) { setV(n); from.current = n; return; }
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const a = shown.current ?? (motion.intro && !still() ? 0 : n);
+    const set = (v: number) => { shown.current = v; el.textContent = String(v); };
+    if (still() || a === n) { set(n); return; }
+    set(a);
     let raf = 0; const t0 = performance.now();
     const tick = (t: number) => {
       const k = Math.min(1, (t - t0) / 220);
-      setV(Math.round(a + (n - a) * (1 - Math.pow(1 - k, 3))));
-      if (k < 1) raf = requestAnimationFrame(tick); else from.current = n;
+      set(Math.round(a + (n - a) * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => cancelAnimationFrame(raf); // a newer value continues from wherever this count got to
   }, [n]);
-  return <>{v}</>;
+  return <span ref={ref} />;
 }
 
 /** Placeholder lines while something loads. Screen readers hear the label once. */
@@ -140,11 +168,12 @@ export function PageSkeleton() {
 /** Bottom sheet on phones for the sections that do not fit in the tab bar. */
 export function MoreSheet({ items, current, onPick, onClose }: { items: [string, string, ReactNode][]; current: string; onPick: (k: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const close = useCallback(() => exitThen(ref.current, onClose), [onClose]);
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); d.querySelector<HTMLElement>('a')?.focus(); }, []);
   return (
-    <dialog ref={ref} className="bsheet" aria-labelledby="moret" onClose={onClose} onCancel={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="bsheet" aria-labelledby="moret" onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
       <div className="bs-grab" aria-hidden="true" />
-      <div className="dh"><h2 id="moret">More</h2><button type="button" className="ib" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button></div>
+      <div className="dh"><h2 id="moret">More</h2><button type="button" className="ib" aria-label="Close" onClick={close}><X size={20} aria-hidden="true" /></button></div>
       <nav aria-label="More sections"><ul className="bs-list">{items.map(([k, l, ic]) => (
         <li key={k}><a href={`#${k}`} aria-current={current === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); onPick(k); }}><span aria-hidden="true">{ic}</span>{l}</a></li>))}</ul></nav>
     </dialog>
