@@ -7,10 +7,11 @@ import type { Ctx, DlgState, Flt, TkFlt, View } from './ctx';
 import type { Snapshot, Store } from './store';
 import { Dialogs } from './dialogs';
 import { Tracker } from './tracker';
-import { ArrowLeft, Search as SearchIcon, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Ellipsis, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
+import { ArrowLeft, Search as SearchIcon, LogIn, BarChart3, CalendarCheck, Eye, EyeOff, FileText, KeyRound, ListChecks, LogOut, Inbox as InboxIcon, Lock, Mail, Moon, Settings as SettingsIcon, ShieldCheck, Ellipsis, Sun, Table2, Truck, TriangleAlert, Workflow } from 'lucide-react';
 import { Inbox, POs, PoPage, Today, Vendors } from './views';
 import { Insights, SheetPage, Settings } from './pages';
 import { useTheme } from './theme';
+import { refreshSubscription } from './pwa';
 import { GlobalSearch, SearchBar } from './search';
 import { MoreSheet, PageSkeleton } from './ui';
 
@@ -24,7 +25,7 @@ const NAV: [View, string, ReactNode][] = [
 const VIEWS = ['today', 'pos', 'tracker', 'sheet', 'inbox', 'vendors', 'insights', 'settings'];
 
 function Login() {
-  const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [ok, setOk] = useState(false), [busy, setBusy] = useState(false), [show, setShow] = useState(false);
+  const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState(''), [ok, setOk] = useState(false), [busy, setBusy] = useState(false), [show, setShow] = useState(false), [sent, setSent] = useState(false), [code, setCode] = useState('');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); setMsg(''); setOk(false);
@@ -38,7 +39,16 @@ function Login() {
     const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } });
     setBusy(false);
     setOk(!error);
-    setMsg(error ? error.message : 'Check your email for the sign-in link.');
+    setSent(!error);
+    setMsg(error ? error.message : 'Check your email. Open the link, or type the 6-digit code below.');
+  };
+  // The installed iPhone app cannot use the email link (it opens in Safari, which has its own storage), so the code is the way in there.
+  const verify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setMsg(''); setOk(false);
+    const { error } = await supabase!.auth.verifyOtp({ email, token: code.trim(), type: 'email' });
+    if (error) setMsg('That code is not right or has expired. Ask for a new one.');
+    setBusy(false);
   };
   return (
     <div className="loginpage">
@@ -66,6 +76,14 @@ function Login() {
           <div className="or"><span>or</span></div>
           <button type="button" className="btn wide" onClick={magic} disabled={busy}><Mail size={18} aria-hidden="true" />Email me a sign-in link</button>
         </form>
+        {sent && (
+          <form onSubmit={verify} aria-labelledby="ct" className="codeform">
+            <h3 id="ct">Sign in with the code</h3>
+            <label htmlFor="code">6-digit code from the email</label>
+            <div className="inp"><KeyRound size={18} aria-hidden="true" /><input id="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="123456" required /></div>
+            <button className="btn pri wide" type="submit" disabled={busy || code.length !== 6}><LogIn size={18} aria-hidden="true" />Sign in with code</button>
+          </form>
+        )}
       </main>
     </div>
   );
@@ -182,6 +200,7 @@ export function App() {
     const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, [demoForced]);
+  useEffect(() => { if (session && supabase) void refreshSubscription(supabase); }, [session]);
   useEffect(() => {
     if (demoForced || !liveConfigured) { setStore(createDemoStore()); return; }
     if (!session) { setStore(null); return; }

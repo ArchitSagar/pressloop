@@ -595,3 +595,35 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
   .dl-sels .field.vsel{flex:1 1 0;min-width:0}
   .vr-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* ---------- 16. Install and notifications ---------- */
+.okline{display:flex;align-items:center;gap:8px;color:var(--ok);font-weight:600;margin:0 0 var(--s3)}
+.icard{border:1px solid var(--rule2);background:var(--accent-soft);border-radius:var(--r-lg);padding:var(--s4);margin-bottom:var(--s4);animation:rise var(--d2) var(--ease) both}
+.icard h2{display:flex;align-items:center;gap:8px;font-size:var(--t-lg);margin:0}
+.icard h2 svg{color:var(--accent);flex:none}
+.icard p{margin:var(--s2) 0 var(--s3)}
+.icard .ib{flex:none;min-width:44px;min-height:44px}
+.isteps{list-style:none;margin:var(--s3) 0;padding:0;display:grid;gap:var(--s3)}
+.isteps li{display:grid;grid-template-columns:132px minmax(0,1fr);gap:var(--s3);align-items:center}
+.isteps .ill{display:flex;align-items:center;justify-content:center;min-height:56px;background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:var(--s2)}
+.isteps .bar{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;color:var(--info);background:var(--sunk)}
+.isteps .sheetrow{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-xs);font-weight:600;line-height:1.2;color:var(--ink)}
+.isteps .sheetrow svg{flex:none}
+.isteps .addrow{display:inline-flex;align-items:center;gap:8px}
+.isteps .addrow img{border-radius:7px}
+.isteps .addbtn{font-size:var(--t-sm);font-weight:700;color:var(--info)}
+@media (max-width:400px){.isteps li{grid-template-columns:104px minmax(0,1fr)}}
+.switches{list-style:none;margin:var(--s4) 0 0;padding:0}
+.switches li{border-top:1px solid var(--rule)}
+.nsw{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:56px;padding:var(--s2) 0;cursor:pointer;position:relative}
+.nsw:has(input:disabled){cursor:not-allowed;opacity:.55}
+.swtxt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.nsw input{position:absolute;z-index:1;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
+.nsw .track{flex:none;width:44px;height:26px;border-radius:13px;background:var(--sunk2);box-shadow:inset 0 0 0 1px var(--rule2);position:relative;transition:background-color var(--d1) var(--ease)}
+.nsw .knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--surface);box-shadow:var(--sh-1);transition:transform var(--d2) var(--ease)}
+.nsw input:checked~.track{background:var(--accent)}
+.nsw input:checked~.track .knob{transform:translateX(18px)}
+.nsw input:focus-visible~.track{outline:2px solid var(--accent);outline-offset:2px}
+.lform .codeform{margin-top:var(--s5);padding-top:var(--s4);border-top:1px solid var(--rule)}
+.lform .codeform h3{font-size:var(--t-lg);margin-bottom:var(--s2)}
+.codeform input{letter-spacing:.3em;font-variant-numeric:tabular-nums}

@@ -6,6 +6,9 @@ import { Select } from './controls';
 import { stepsOf, stuckOf } from './tracker';
 import { useTheme } from './theme';
 import { getSettings } from './settings';
+import { InstallGuide, NotificationSettings } from './notify';
+import { createDemoPush, createLivePush } from './pwa';
+import { supabase } from './liveStore';
 import { EXTRA_COLS, type Kind, type UItem } from './store';
 
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
@@ -247,12 +250,17 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
   const sheetOn = /^connected|^synced/i.test(snap.syncText);
   const vs = snap.allVendors ?? snap.vendors;
   const st = getSettings();
+  const pushApi = useMemo(() => (c.store.mode === 'live' && supabase ? createLivePush(supabase) : createDemoPush()), [c.store.mode]);
   const edit = (section: 'reminders' | 'customer' | 'email' | 'steps') => <button className="btn sm" onClick={() => c.dlg({ t: 'settings', section })}><Pencil size={16} aria-hidden="true" />Edit<span className="sr"> {section}</span></button>;
   return (
     <>
       <h1>Settings</h1><p className="sub">Vendors, reminders, connections and how the app looks.</p>
 
       <section className="card"><h2>Appearance</h2><p className="mut">System follows your phone or computer. Saved on this device.</p><ThemeSwitch /></section>
+
+      <section className="card" style={{ marginTop: 14 }}><h2>Install on this device</h2><InstallGuide /></section>
+
+      <section className="card" style={{ marginTop: 14 }}><h2>Notifications</h2><NotificationSettings api={pushApi} say={c.toast} /></section>
 
       <section className="card" style={{ marginTop: 14 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}><h2>Vendors</h2><button className="btn" onClick={() => c.dlg({ t: 'vendor' })}><Plus size={18} aria-hidden="true" />Add a vendor</button></div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Choice, Select } from './controls';
 import { CalendarClock, Search, ArrowLeft, ArrowRight, BellRing, MessageSquareReply, Save as SaveI, X as XI, Check, Clock3, FilePlus2, FileSearch, FileUp, Mail, PenLine, Plus, Send as SendI, Truck, Award as AwardI } from 'lucide-react';
 import { getSettings } from './settings';
+import { InstallCard } from './notify';
 import { rateProgress } from './model';
 import { daysLate, isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import { stuckOf } from './tracker';
@@ -167,6 +168,7 @@ export function Today({ c }: { c: Ctx }) {
         <h1>{heading}</h1>
         <p className="sub">{late.length ? `${late.length} PO${late.length === 1 ? ' is' : 's are'} late${worst ? `, ${worst.id} is the oldest at ${worst.late} days` : ''}.` : 'Nothing is late today.'} {you.length === 0 ? 'Nothing needs a step from you.' : you.length === 1 ? '1 PO needs a step from you.' : `${you.length} POs need a step from you.`}</p>
       </header>
+      <InstallCard />
       <Delays c={c} />
       <div className="kpis" role="group" aria-label="Open POs at a glance">
         <button className="kpi" onClick={() => goto('open')}><b className="tn"><Num n={op.length} /></b><span>Open POs</span></button>
