@@ -61,6 +61,7 @@ export function makeModel(snap: Snapshot, customer: string) {
     if (phase === 'rates_in') return { who: 'you', step: 0, msg: 'Choose a vendor for each item', act: 'award', phase };
     const a = kind === 'box' ? 1 : 0;
     if (o.find((i) => i.artworkMissing)) return { who: 'biodeal', step: a, msg: `Waiting for ${customer} artwork`, act: 'art', phase };
+    if (kind === 'label' && o.some((i) => needSend(i) && i.vendorRate == null)) return { who: 'you', step: a, msg: 'Set the missing label rates', act: 'rates', phase };
     if (o.find(needSend)) return { who: 'you', step: a + 1, msg: 'Send PO to ' + (kind === 'box' ? 'vendors' : vname(o[0]!.vendor)), act: 'sendpo', phase };
     return { who: 'vendor', step: a + 1, msg: 'With ' + vnames(o), act: 'chase', phase };
   }

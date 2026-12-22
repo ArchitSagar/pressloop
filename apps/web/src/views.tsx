@@ -4,6 +4,8 @@ import { CalendarClock, ChevronRight, SlidersHorizontal, Search, ArrowLeft, Arro
 import { getSettings } from './settings';
 import { InstallCard } from './notify';
 import { OutboxCard } from './outbox';
+import { LabelReview, PoRateCheck, rateGaps, reviewPrices } from './labels';
+import { MailReview, mailTodos } from './mails';
 import { rateProgress } from './model';
 import { daysLate, isRepeat, parsePoPdf, parseVendorReply, classifyItem, validateConfig, type ParsedPo } from '@pressloop/core';
 import { stuckOf } from './tracker';
@@ -15,8 +17,9 @@ import { REASONS, type ImportRow, type InboxMail, type UItem } from './store';
 
 const cfg = validateConfig(cfgRaw);
 const BTN_ICON: Record<string, ReactNode> = {
-  'Review PO': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
+  'Open Inbox': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
   'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />, 'Choose vendors now': <AwardI size={18} />, 'Review and approve': <Check size={18} />,
+  'Check and send again': <SendI size={18} />, 'Set label rates': <PenLine size={18} />, 'Change label rates': <PenLine size={18} />,
   'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />, 'Demo: simulate vendor replies': <Mail size={18} />,
 };
 const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
@@ -137,9 +140,9 @@ export function Today({ c }: { c: Ctx }) {
   const late = op.filter((p) => p.st === 'late'), soon = op.filter((p) => p.st === 'soon');
   const bio = op.filter((p) => p.bio), you = op.filter((p) => p.you);
   const worst = [...late].sort((a, b) => b.late - a.late)[0];
-  const poMails = snap.inbox.filter((x) => x.kind === 'po');
+  const poMails = mailTodos(snap.inbox, c.mails, snap.customerName);
   const todo: { ic: string; e: string; t: string; s: string; b: string; pri: number; run: () => void; primary?: boolean }[] = [];
-  poMails.forEach((x) => todo.push({ ic: 'biodeal', e: '✉', t: `New Biodeal PO arrived: ${x.subject}`, s: 'Read from the email PDF. Check it and create the PO.', b: 'Review PO', pri: 3, primary: true, run: () => c.go('inbox') }));
+  poMails.forEach((x) => todo.push({ ic: 'biodeal', e: '✉', t: x.t, s: x.s, b: 'Open Inbox', pri: 3, primary: true, run: () => c.go('inbox') }));
   P.forEach((p) => p.jobs.forEach((j) => {
     if (j.who === 'you') { const rp = j.act === 'award' ? rateProgress(snap, p.id) : null; const wait = !!rp && !rp.ready; todo.push({ ic: 'you', e: '✎', t: wait ? `${p.id} · ${KN[j.kind]}: ${rp!.got} of ${rp!.total} vendors' rates in` : `${p.id} · ${KN[j.kind]}: ${j.msg}`, s: wait ? `${rp!.pending ? `${rp!.pending} reply${rp!.pending === 1 ? '' : 's'} to review in the Inbox. ` : ''}${rp!.waiting.length ? `Waiting on ${rp!.waiting.map((k) => m.vname(k)).join(', ')}. ` : ''}You can choose now without waiting.` : `${j.open.length} items` + (j.late ? ` · ${j.late} days late` : ''), b: j.act === 'award' ? (wait ? 'Choose vendors now' : 'Choose vendors') : 'Open PO', pri: j.act === 'award' && !wait ? 2 : j.late ? 1 : 0, primary: j.act === 'award' && !wait, run: () => j.act === 'award' ? c.dlg({ t: 'award', po: p.id }) : c.go('po', p.id) }); }
   }));
@@ -158,6 +161,7 @@ export function Today({ c }: { c: Ctx }) {
   (snap.approvals ?? []).forEach((a) => todo.push({ ic: 'bad', e: '⏰', t: `Approve reminder to ${a.who}: ${a.ids.length} late item${a.ids.length === 1 ? '' : 's'}`, s: `Prepared automatically ${a.at}. Nothing is sent until you approve.`, b: 'Review and approve', pri: 4, primary: true, run: () => c.dlg({ t: 'approve', id: a.id }) }));
   const bl = P.filter((p) => p.op.some((j) => j.who === 'biodeal' && (j.late > 0 || p.st === 'late')));
   if (bl.length) todo.push({ ic: 'biodeal', e: '✉', t: `Remind Biodeal: artwork pending on ${bl.length} PO${bl.length > 1 ? 's' : ''}`, s: 'Late POs held up by Biodeal', b: 'Draft Gmail reminder', pri: 1, primary: true, run: () => c.dlg({ t: 'remind', who: 'biodeal' }) });
+  snap.failedMail.forEach((f) => todo.push({ ic: 'bad', e: '✉', t: `Email to ${f.to} did not go out`, s: `${f.subject} · ${f.error}`, b: 'Check and send again', pri: 6, primary: true, run: () => c.dlg({ t: 'failed', id: f.id }) }));
   todo.sort((a, b) => b.pri - a.pri);
   const next7 = op.filter((p) => p.due && p.dd >= 0 && p.dd <= 7).sort((a, b) => a.dd - b.dd).slice(0, 6);
   const goto = (st: string) => { c.setFlt({ q: '', type: 'all', st }); c.go('pos'); };
@@ -298,7 +302,10 @@ function JobButtons({ c, j }: { c: Ctx; j: Job }) {
     out.push(B(rp.ready ? 'Review rates and choose vendors' : 'Choose vendors now', () => c.dlg({ t: 'award', po: j.po }), rp.ready));
   }
   if (j.act === 'art') out.push(B('Mark artwork received', () => void c.run(() => c.store.markArtwork(j.open.filter((i) => i.artworkMissing).map((i) => i.id)), 'Artwork marked received.'), true));
+  if (j.act === 'rates') out.push(B('Set label rates', () => c.dlg({ t: 'labelRates', po: j.po }), true));
   if (j.act === 'sendpo') out.push(B(j.kind === 'box' ? 'Send PO to vendors' : 'Send PO to ' + (c.m.vname(j.open[0]?.vendor ?? null) || 'vendor'), () => c.dlg({ t: 'send', po: j.po, kind: j.kind }), true));
+  if (j.act === 'sendpo' && j.kind === 'label') out.push(B('Change label rates', () => c.dlg({ t: 'labelRates', po: j.po })));
+  if (j.kind === 'label' && j.who !== 'done' && rateGaps(j.items).length) out.push(B('Write to Biodeal about rates', () => c.dlg({ t: 'rateMail', po: j.po })));
   if (j.who === 'biodeal') out.push(B('Draft Gmail reminder', () => c.dlg({ t: 'remind', who: 'biodeal' })));
   if (j.who === 'vendor' && j.phase === 'running' && j.late > 0 && j.open[0]?.vendor) out.push(B('Draft Gmail reminder', () => c.dlg({ t: 'remind', who: j.open[0]!.vendor!, po: j.po }), true));
   const early = j.act === 'art' || j.act === 'sendpo';
@@ -326,7 +333,7 @@ export function PoPage({ c }: { c: Ctx }) {
             <thead><tr><th>Item</th><th className="num">Qty</th><th>Vendor</th><th>Due</th><th>Status</th></tr></thead>
             <tbody>{j.items.map((i) => (
               <tr key={i.id}>
-                <td><b>{i.code}</b> <span className={`pill ${i.rep ? 'p-rep' : 'p-new'}`}>{i.rep ? 'Repeat' : 'New'}</span><small>{i.desc}</small>{i.rem && <small>Note: {i.rem}</small>}</td>
+                <td><b>{i.code}</b> <span className={`pill ${i.rep ? 'p-rep' : 'p-new'}`}>{i.rep ? 'Repeat' : 'New'}</span><small>{i.desc}</small>{i.kind === 'label' && <small>{i.paper ? `${i.paper} · ` : ''}PO rate ₹{i.poRate} · vendor {i.vendorRate == null ? 'not set' : `₹${i.vendorRate}`}</small>}{i.kind === 'label' && !i.delivered && <PoRateCheck qty={i.qty} poRate={i.poRate} cardRate={i.cardRate ?? null} vendorRate={i.vendorRate} />}{i.rem && <small>Note: {i.rem}</small>}</td>
                 <td className="num" data-l="Qty">{i.qty.toLocaleString('en-IN')}</td>
                 <td data-l="Vendor">{m.vname(i.vendor) || 'Not chosen yet'}</td>
                 <td data-l="Due"><div className="duecell">{fmt(i.due)}{i.est ? ' (est.)' : ''} {!i.delivered && <button className="btn sm" aria-label={`Change due date for ${i.code}`} onClick={() => c.dlg({ t: 'date', id: i.id })}><CalendarClock size={16} aria-hidden="true" />Change</button>}</div></td>
@@ -341,12 +348,13 @@ export function PoPage({ c }: { c: Ctx }) {
 }
 
 /** Review of one PO PDF next to what was read from it. */
-function PoReview({ c, bytes, label, onDone }: { c: Ctx; bytes: Uint8Array; label: string; onDone: () => void }) {
-  const [po, setPo] = useState<ParsedPo | null>(null);
+function PoReview({ c, bytes, label, onDone, parsed, messageId }: { c: Ctx; bytes: Uint8Array; label: string; onDone: () => Promise<void> | void; parsed?: ParsedPo; messageId?: string }) {
+  const [po, setPo] = useState<ParsedPo | null>(parsed ?? null);
   const [err, setErr] = useState('');
+  const [picked, setPicked] = useState<Record<number, string>>({});
   const url = useMemo(() => URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })), [bytes]);
-  useEffect(() => { parsePoPdf(cfg.customer.parser, bytes).then(setPo).catch((e) => setErr(String(e.message ?? e))); return () => URL.revokeObjectURL(url); }, [bytes, url]);
-  if (err) return <section className="card"><div className="note"><b>Could not read this PDF.</b> {err}</div></section>;
+  useEffect(() => { if (!parsed) parsePoPdf(cfg.customer.parser, bytes).then(setPo).catch((e) => setErr(String(e.message ?? e))); return () => URL.revokeObjectURL(url); }, [bytes, url, parsed]);
+  if (err) return <section className="card"><div className="note"><b>Could not read this PDF.</b> {err} <a className="plink" href={url} target="_blank" rel="noreferrer">Open the PDF</a></div></section>;
   if (!po) return <section className="card"><Skeleton label={`Reading ${label}`} lines={4} /></section>;
   const usual = c.snap.usualByCode;
   const rows: ImportRow[] = po.items.map((i) => {
@@ -354,9 +362,11 @@ function PoReview({ c, bytes, label, onDone }: { c: Ctx; bytes: Uint8Array; labe
     const rep = isRepeat(i.code, usual);
     return { code: i.code, desc: i.description, qty: i.qty, poRate: i.poRate, expected: i.deliveryDate, kind, sr: i.srNo, rep, artworkMissing: !rep && kind === 'box' };
   });
+  const prices = reviewPrices(c, rows.filter((r) => r.kind === 'label'), picked);
+  const priced = rows.map((r) => { const p = prices[r.sr]; return r.kind === 'label' && p ? { ...r, paper: p.paper, vendorRate: p.vendor, cardRate: p.customer } : r; });
   const box = rows.filter((r) => r.kind === 'box'), lab = rows.filter((r) => r.kind === 'label');
   const exists = c.snap.items.some((i) => i.po === po.poNumber);
-  const goes = (r: ImportRow) => r.kind === 'label' ? `${c.m.vname(c.snap.vendors.find((v) => v.kind === 'label')?.key ?? null)} (fixed rate)` : r.rep ? `${c.m.vname(usual[r.code] ?? null) || 'usual vendor'} (usual vendor)` : 'All vendors for a quote';
+  const goes = (r: ImportRow) => r.kind === 'box' && getSettings().labelsOnly ? 'On hold' : r.kind === 'label' ? `${c.m.vname((c.snap.vendors.find((v) => v.key === usual[r.code]) ?? c.snap.vendors.find((v) => v.kind === 'label'))?.key ?? null) || 'No label vendor yet'} (fixed rate)` : r.rep ? `${c.m.vname(usual[r.code] ?? null) || 'usual vendor'} (usual vendor)` : 'All vendors for a quote';
   const due = rows.map((r) => r.expected).filter(Boolean).sort()[0] ?? null;
   return (
     <section className="card">
@@ -368,18 +378,10 @@ function PoReview({ c, bytes, label, onDone }: { c: Ctx; bytes: Uint8Array; labe
         <div style={{ overflow: 'auto', maxHeight: '60vh' }} tabIndex={0} role="region" aria-label="Items in this PO"><table className="resp"><thead><tr><th>Item</th><th className="num">Qty</th><th>Goes to</th></tr></thead><tbody>
           {rows.map((r) => <tr key={r.sr}><td><b>{r.code}</b> <span className={`pill ${r.rep ? 'p-rep' : 'p-new'}`}>{r.rep ? 'Repeat' : 'New'}</span><small>{r.desc}</small></td><td className="num" data-l="Qty">{r.qty.toLocaleString('en-IN')}</td><td data-l="Goes to">{goes(r)}</td></tr>)}
         </tbody></table></div></div>
-      <div className="row" style={{ marginTop: 14 }}><button className="btn pri" disabled={exists || !rows.length} onClick={() => void c.run(async () => { await c.store.importPo(po, rows); onDone(); c.go('po', po.poNumber); }, `PO ${po.poNumber} created: ${box.length} cartons and ${lab.length} labels.`)}><FilePlus2 size={18} aria-hidden="true" />Create PO and split into cartons and labels</button></div>
+      {lab.length > 0 && <LabelReview c={c} rows={lab} prices={prices} setPicked={setPicked} />}
+      <div className="row" style={{ marginTop: 14 }}><button className="btn pri" disabled={exists || !rows.length || !po.poNumber} onClick={() => void c.run(async () => { await c.store.importPo(po, priced, messageId); await onDone(); c.go('po', po.poNumber); }, `PO ${po.poNumber} created: ${box.length} cartons and ${lab.length} labels.`)}><FilePlus2 size={18} aria-hidden="true" />Create PO and split into cartons and labels</button></div>
     </section>
   );
-}
-
-function MailReview({ c, mail }: { c: Ctx; mail: InboxMail }) {
-  const [bytes, setBytes] = useState<Uint8Array | null>(null);
-  const [err, setErr] = useState('');
-  useEffect(() => { if (mail.path && c.store.fetchPdf) c.store.fetchPdf(mail.path).then(setBytes).catch((e) => setErr(String(e.message ?? e))); }, [mail.path]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (err) return <section className="card"><div className="note">Could not open the PDF for {mail.subject}: {err}</div></section>;
-  if (!bytes) return <section className="card"><Skeleton label={`Opening PDF for ${mail.subject}`} lines={4} /></section>;
-  return <PoReview c={c} bytes={bytes} label={`From ${mail.from || 'email'}`} onDone={() => void c.store.markInboxDone(mail.id)} />;
 }
 
 function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
@@ -460,12 +462,12 @@ function VendorReply({ c, mail }: { c: Ctx; mail: InboxMail }) {
 
 export function Inbox({ c }: { c: Ctx }) {
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array } | null>(null);
-  const pos = c.snap.inbox.filter((m) => m.kind === 'po');
+  const pos = c.snap.inbox.filter((m) => m.kind === 'po' || m.kind === 'unknown');
   const replies = c.snap.inbox.filter((m) => m.kind === 'vendor_reply');
   return (
     <>
       <h1>Inbox</h1><p className="sub">Emails from Biodeal and your vendors, read for you.</p>
-      {pos.map((m) => <MailReview key={m.id} c={c} mail={m} />)}
+      {pos.map((m) => <MailReview key={m.id} c={c} mail={m} review={(bytes, po, onDone) => <PoReview c={c} bytes={bytes} parsed={po} messageId={m.messageId} label={`From ${m.from || 'email'}`} onDone={onDone} />} />)}
       {file && <PoReview c={c} bytes={file.bytes} label={file.name} onDone={() => setFile(null)} />}
       <section className="card"><h2>Add a PO PDF yourself</h2><p className="mut">Use this if a PO did not arrive by email.</p>
         <label className="btn upl" htmlFor="pdf"><FileUp size={18} aria-hidden="true" />Choose a PO PDF</label><input id="pdf" className="sr" type="file" accept="application/pdf" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); }} /></section>

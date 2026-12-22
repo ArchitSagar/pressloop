@@ -11,6 +11,11 @@ type Fn = (...args: unknown[]) => unknown;
 interface DraftRec { id: string; to: string; subject: string; html: string; threadId: string; msgId: string; dateMs: number }
 interface SentRec { id: string; threadId: string; to: string; subject: string; dateMs: number; from: string }
 
+export interface MailIn { id: string; from: string; to: string; subject: string; files: { name: string; type: string; size?: number }[]; spam?: boolean; cc?: string; replyTo?: string; auth?: string; date?: Date }
+
+interface SendOpts { attachments?: { name: string }[]; cc?: string }
+const sentWith = (o: SendOpts) => ({ ...(o.attachments ? { files: o.attachments.map((f) => f.name) } : {}), ...(o.cc ? { cc: o.cc } : {}) });
+
 const OWNER = 'owner@press.test';
 const TENANT = 'T1';
 const bridgeFile = (name: string) => readFileSync(new URL(`../../../../bridge/${name}`, import.meta.url), 'utf8');
@@ -31,7 +36,11 @@ function matches(row: Row, query: URLSearchParams): boolean {
 }
 
 export class World {
-  tables: Record<string, Row[]> = { email_outbox: [], quote_requests: [], audit_log: [], notifications: [], vendors: [], email_inbox: [] };
+  tables: Record<string, Row[]> = { email_outbox: [], quote_requests: [], audit_log: [], notifications: [], vendors: [], email_inbox: [], tenant_settings: [], purchase_orders: [] };
+  /** uploads of these paths fail */
+  failUpload: ((path: string) => boolean) | null = null;
+  aliases: string[] = [];
+  attachmentReads = 0;
   drafts = new Map<string, DraftRec>();
   sent: SentRec[] = [];
   searches: string[] = [];
@@ -45,7 +54,11 @@ export class World {
   failGet: ((path: string) => boolean) | null = null;
   /** handler names of the project's triggers, as ScriptApp.getProjectTriggers() reports them */
   triggers: string[] = ['outboxTick'];
-  legacySent: { to: string; subject: string }[] = [];
+  legacySent: { to: string; subject: string; files?: string[]; cc?: string; inThread?: string }[] = [];
+  /** mails pullInbox can find */
+  inbox: MailIn[] = [];
+  /** paths in the private bucket the bridge can read */
+  storage = new Set<string>();
   props: Record<string, string>;
   private seq = 0;
   private ctx: Record<string, Fn>;
@@ -56,7 +69,7 @@ export class World {
     const world = this;
     const sandbox = {
       console: { log() {}, warn() {}, error() {} },
-      PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null }) },
+      PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => { props[k] = v; }, deleteProperty: (k: string) => { delete props[k]; } }) },
       UrlFetchApp: { fetch: (url: string, opts: { method: string; payload?: string; headers: Record<string, string> }) => world.fetch(url, opts) },
       ScriptApp: { getProjectTriggers: () => world.triggers.map((h) => ({ getHandlerFunction: () => h, getEventType: () => 'CLOCK' })) },
       LockService: { getScriptLock: () => ({ tryLock: () => (world.lockHeld ? false : (world.lockHeld = true)), releaseLock: () => { world.lockHeld = false; } }) },
@@ -70,7 +83,9 @@ export class World {
         createDraft: (to: string, subject: string, _plain: string, opts: { htmlBody: string }) => world.createDraft(to, subject, opts.htmlBody),
         getDrafts: () => { if (world.getDraftsFails) throw new Error('Exception: Authorization is required to perform that action.'); return [...world.drafts.values()].map((d) => world.draftObj(d)); },
         search: (q: string) => world.search(q),
-        sendEmail: (to: string, subject: string) => { world.legacySent.push({ to, subject }); },
+        getAliases: () => world.aliases,
+        getMessageById: (id: string) => { const m = world.inbox.find((x) => x.id === id); if (!m) throw new Error('Not found'); return world.mailThread(m).getMessages()[0]; },
+        sendEmail: (to: string, subject: string, _p: string, o: SendOpts) => { world.legacySent.push({ to, subject, ...sentWith(o) }); },
       },
     };
     const context = createContext(sandbox);
@@ -88,6 +103,14 @@ export class World {
     const u = new URL(url);
     const respond = (code: number, body: unknown) => ({ getResponseCode: () => code, getContentText: () => (body === undefined ? '' : JSON.stringify(body)) });
     if (u.pathname.startsWith('/functions/v1/')) { this.pushSweeps++; this.sweepHeaders.push(opts.headers); return respond(200, { sent: 0 }); }
+    if (u.pathname.startsWith('/storage/v1/object/pressloop/') && opts.method === 'post') {
+      if (this.failUpload?.(u.pathname)) throw new Error('Request failed 413');
+      this.storage.add(decodeURIComponent(u.pathname.replace('/storage/v1/object/pressloop/', ''))); return respond(200, {}); }
+    if (u.pathname.startsWith('/storage/v1/object/pressloop/')) {
+      const found = this.storage.has(decodeURIComponent(u.pathname.replace('/storage/v1/object/pressloop/', '')));
+      const blob = { name: '', setContentType() { return blob; }, setName(n: string) { blob.name = n; return blob; } };
+      return { ...respond(found ? 200 : 404, undefined), getBlob: () => blob };
+    }
     const table = this.tables[u.pathname.replace('/rest/v1/', '')];
     if (!table) return respond(404, { message: 'no table' });
     const prefer = opts.headers.Prefer ?? '';
@@ -105,6 +128,9 @@ export class World {
     for (const row of Array.isArray(body) ? body : [body as Row]) {
       const dup = u.pathname.endsWith('/notifications') && table.some((r) => r.tenant_id === row.tenant_id && r.dedupe_key === row.dedupe_key);
       if (dup) continue;
+      const keys = u.searchParams.get('on_conflict')?.split(',');
+      const same = keys && table.find((r) => keys.every((k) => r[k] === row[k]));
+      if (same) { if (prefer.includes('merge-duplicates')) Object.assign(same, row); continue; }
       const stored = { id: `${u.pathname.split('/').pop()}-${table.length + 1}`, ...row };
       table.push(stored);
       added.push({ ...stored });
@@ -140,8 +166,19 @@ export class World {
     this.drafts.set(d.id, d);
     return this.draftObj(d);
   }
-  private search(q: string) {
+  private mailThread(m: MailIn) {
+    const files = m.files.map((f) => ({ getName: () => f.name, getContentType: () => f.type, getBytes: () => [1], getSize: () => f.size ?? 1 }));
+    return {
+      getId: () => `t-${m.id}`, isInSpam: () => !!m.spam, moveToInbox: () => { m.spam = false; },
+      getMessages: () => [{ getId: () => m.id, getFrom: () => m.from, getTo: () => m.to, getSubject: () => m.subject, getDate: () => m.date ?? new Date(), getPlainBody: () => 'Hello',
+        getAttachments: () => { this.attachmentReads++; return files; }, getCc: () => m.cc ?? '', getReplyTo: () => m.replyTo ?? m.from, getHeader: () => m.auth ?? 'mx.test; dmarc=pass',
+        reply: (_p: string, o: SendOpts) => { this.legacySent.push({ to: m.replyTo ?? m.from, subject: `Re: ${m.subject}`, inThread: `t-${m.id}`, ...sentWith(o) }); } }],
+    };
+  }
+  private search(q: string): unknown[] {
     this.searches.push(q);
+    if (q === 'in:sent from:me') return [{ getMessages: () => [{ getFrom: () => 'Someone <x@else.test>' }, { getFrom: () => `Owner <${OWNER}>` }] }, { getMessages: () => [{ getFrom: () => `Owner <${OWNER}>` }] }];
+    if (q.includes('newer_than:3d')) return this.inbox.filter((m) => !q.includes('filename:pdf') || m.files.some((f) => /pdf/i.test(f.type + f.name))).map((m) => this.mailThread(m));
     const to = /to:(\S+)/.exec(q)?.[1] ?? '';
     const after = Number(/after:(\d+)/.exec(q)?.[1] ?? 0);
     const byThread = new Map<string, SentRec[]>();

@@ -79,7 +79,7 @@ export function draftStuck(o: { status: OutboxStatus; createdAt: string }, nowMs
   return o.status === 'draft_requested' && Number.isFinite(made) && nowMs - made >= DRAFT_STUCK_MINUTES * 60_000;
 }
 
-export interface BridgeFacts { lastSeenIso: string | null; error: { at: string; where: string; message: string } | null }
+export interface BridgeFacts { lastSeenIso: string | null; error: { at: string; where: string; message: string } | null; /** the bridge in Google can attach files */ attachments?: boolean }
 
 /** Reads the bridge's audit rows (newest first) into what Settings shows. Unknown shapes are ignored, never trusted. */
 export function bridgeFacts(rows: { at: string; action: string; detail: unknown }[]): BridgeFacts {
@@ -93,6 +93,7 @@ export function bridgeFacts(rows: { at: string; action: string; detail: unknown 
   const current = err && Number.isFinite(lastErrorAt) && !(beatOk && lastBeatAt > lastErrorAt);
   return {
     lastSeenIso: beat && Number.isFinite(lastBeatAt) ? beat.at : null,
+    ...((beat?.detail as { attachments?: unknown } | undefined)?.attachments === true ? { attachments: true } : {}),
     error: current ? { at: err.at, where: typeof d.where === 'string' ? d.where : 'bridge', message: typeof d.message === 'string' ? d.message : 'Unknown error' } : null,
   };
 }

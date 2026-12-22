@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { createDemoStore } from './demoStore';
+import { mailTodos, useMails } from './mails';
 import { createLiveStore, liveConfigured, supabase } from './liveStore';
 import { makeModel } from './model';
 import type { Ctx, DlgState, Flt, TkFlt, View } from './ctx';
@@ -145,8 +146,9 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
     setView(v); scrollTo(0, 0); mainRef.current?.focus({ preventScroll: true });
   }, []);
   const back = useCallback(() => { if ((history.state?.d ?? 0) > 0) history.back(); else go('today'); }, [go]);
-  const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { setBusy((n) => n + 1); try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); } finally { setBusy((n) => n - 1); } }, [reload, say]);
+  const run = useCallback(async (fn: () => Promise<void>, ok?: string) => { setBusy((n) => n + 1); try { await fn(); await reload(); if (ok) say(ok); } catch (e) { say('Something went wrong: ' + (e as Error).message); await reload().catch(() => {}); } finally { setBusy((n) => n - 1); } }, [reload, say]);
 
+  const mails = useMails(snap, store);
   const m = useMemo(() => (snap ? makeModel(snap, 'Biodeal') : null), [snap]);
   // The Gmail bridge works in the background, so refresh when the owner returns to the app, and every 20 seconds while a draft is waiting on it.
   useEffect(() => {
@@ -163,8 +165,8 @@ function Shell({ store, onSignOut }: { store: Store; onSignOut?: () => void }) {
   if (err && !snap) return <div className="login"><div className="card"><h2>Could not load</h2><p className="errtxt">{err}</p>{onSignOut && <button className="btn" onClick={onSignOut}><LogOut size={18} aria-hidden="true" />Sign out</button>}</div></div>;
   if (!snap || !m) return <PageSkeleton />;
 
-  const c: Ctx = { snap, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId, tf, setTf };
-  const newPos = snap.inbox.filter((x) => x.kind === 'po').length;
+  const c: Ctx = { snap, mails, m, store, go, dlg: setDlg, toast: say, run, flt, setFlt, poId, tf, setTf };
+  const newPos = mailTodos(snap.inbox, mails, snap.customerName).length;
   const current = view === 'po' ? 'pos' : view;
   const nav = (
     <>

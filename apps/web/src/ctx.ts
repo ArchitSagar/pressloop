@@ -1,3 +1,4 @@
+import type { MailState } from './mails';
 import type { Model } from './model';
 import type { Kind, Snapshot, Store, Waiting } from './store';
 
@@ -11,6 +12,11 @@ export type DlgState =
   | { t: 'send'; po: string; kind: Kind }
   | { t: 'deliver'; po: string; kind: Kind }
   | { t: 'vendor' }
+  | { t: 'labelRates'; po: string }
+  | { t: 'rateMail'; po: string }
+  | { t: 'failed'; id: string }
+  | { t: 'labelOrder' }
+  | { t: 'rateCard' }
   | { t: 'vendorEdit'; key: string }
   | { t: 'approve'; id: string }
   | { t: 'outbox'; id: string }
@@ -21,6 +27,8 @@ export interface TkFlt { q: string; type: 'all' | Kind; st: 'open' | 'late' | 'd
 export interface Flt { q: string; type: 'all' | Kind; st: string }
 export interface Ctx {
   snap: Snapshot;
+  /** what each waiting PO mail holds, by mail id */
+  mails: Map<string, MailState>;
   m: Model;
   store: Store;
   go(v: View, po?: string): void;

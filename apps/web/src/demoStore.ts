@@ -1,15 +1,26 @@
-import { expiryFrom, generateToken, trackerEmailHtml, trackerPlan, vendorLink, type OutboxStatus } from '@pressloop/core';
+import cardCsv from '../../../config/tenants/demo-label-rates.csv?raw';
+import { expiryFrom, parseCardCsv, generateToken, trackerEmailHtml, trackerPlan, vendorLink, type OutboxStatus } from '@pressloop/core';
 import { demoVendorSteps, registerDemoLink } from './demoVendor';
 import { fmt } from './model';
-import { businessName, getSettings, setSettings } from './settings';
+import { businessName, getSettings, setSettings, withSender } from './settings';
 import seed from './seed.json';
 import type { Draft, ImportRow, InboxMail, OutboxView, Slip, Snapshot, Store, UItem, Vendor, Waiting } from './store';
 
 /** In-memory store for offline demo and tests. Nothing is sent anywhere. */
 export function createDemoStore(): Store {
+  // The demo shows cartons too, and invented business details so an order PDF can be made.
+  setSettings({
+    labelsOnly: false, customer: { senders: ['purchase@biotest.example.test'], poPrefixes: ['BTPO'] },
+    labelOrder: {
+      company: { name: 'DEMO PRINT AND PACK PRIVATE LIMITED', address: 'First Floor, Test Street\nTest City-000000', gstin: '00DEMO0000A0Z0', email: 'demo@example.test', phone: '+91-0000000000', signatory: 'DEMO SIGNER', designation: 'DIRECTOR' },
+      deliverTo: { name: 'BIOTEST PHARMACEUTICALS LIMITED', address: 'Village Test, Test Road\nTest City-000000', gstin: '00BIOT0000A0Z0', contact: 'Demo Contact', phoneEmail: 'purchase@biotest.example.test' },
+      remarks: 'Please provide the COA and the shade card.', terms: 'All goods must match the approved sample, artwork and size in this Purchase Order.\nGST invoice with correct GSTIN and HSN details must be submitted at the time of delivery.',
+    },
+  });
+  let rateCard = parseCardCsv(cardCsv).card;
   const confirmedByVendors = demoVendorSteps();
   const items: UItem[] = (seed.items as unknown as UItem[]).map((i) => ({ ...i, quotes: [...i.quotes], steps: { ...(i.steps ?? {}), ...(confirmedByVendors[i.id] ?? {}) } }));
-  const vendors = (seed.vendors as Vendor[]).map((v) => ({ ...v }));
+  const vendors = (seed.vendors as Vendor[]).map((v): Vendor => ({ ...v, address: 'Plot 1, Test Industrial Area\nTest City-000000', gstin: '00VEND0000A0Z0', contact: 'Demo Vendor Contact' }));
   /** emails kept as Gmail drafts. The bridge is simulated: a pending change settles after a few seconds. */
   interface DemoOut { v: OutboxView; changedAt: number }
   let outbox: DemoOut[] = [];
@@ -36,25 +47,27 @@ export function createDemoStore(): Store {
     (k) => (k === 'box' ? getSettings().steps.carton : getSettings().steps.label));
   const slips: Slip[] = [];
   let waiting: Waiting[] = [{ id: 'w1', who: 'BETA PACKAGING', at: '13 Dec, 6:10 pm', ids: ['BTPO260004-3'] }];
-  let inbox: InboxMail[] = [{ id: 'm1', kind: 'po', from: 'purchase@biotest.example.test', subject: 'PO BTPO260006', body: '', path: 'sample', receivedAt: new Date().toISOString() }];
+  let inbox: InboxMail[] = [{ id: 'm1', messageId: 'demo-1', cc: 'stores@biotest.example.test', fake: false, kind: 'po', from: 'purchase@biotest.example.test', subject: 'PO BTPO260006', body: '', paths: ['sample'], receivedAt: new Date().toISOString() }];
+  const poMail: Snapshot['poMail'] = {};
   let n = 0;
   const find = (id: string) => items.find((i) => i.id === id)!;
   return {
     mode: 'demo',
     async load(): Promise<Snapshot> {
       settle();
-      return { outbox: outbox.map((o) => ({ ...o.v })), today: seed.asOf, vendors: [...vendors], items: items.map((i) => ({ ...i })), waiting: [...waiting], slips: [...slips], inbox: [...inbox], syncText: 'not connected (demo)', customerName: 'Biodeal', usualByCode: seed.usualByCode as Record<string, string> };
+      return { outbox: outbox.map((o) => ({ ...o.v })), today: seed.asOf, rateCard, poMail: { ...poMail }, failedMail: [], vendors: [...vendors], items: items.map((i) => ({ ...i, hold: i.hold || (getSettings().labelsOnly && i.kind === 'box') })), waiting: [...waiting], slips: [...slips], inbox: [...inbox], syncText: 'not connected (demo)', customerName: 'Biodeal', usualByCode: seed.usualByCode as Record<string, string> };
     },
-    async importPo(po, rows: ImportRow[]) {
+    async importPo(po, rows: ImportRow[], messageId) {
+      const mail = inbox.find((x) => messageId && x.messageId === messageId);
+      if (mail) poMail[po.poNumber] = { messageId: mail.messageId, from: mail.from, cc: mail.cc, subject: mail.subject };
       for (const r of rows) {
         const usual = (seed.usualByCode as Record<string, string>)[r.code] ?? null;
         items.push({
           id: `${po.poNumber}-${r.sr}`, po: po.poNumber, pd: po.poDate ?? seed.asOf, kind: r.kind, code: r.code, desc: r.desc, qty: r.qty, poRate: r.poRate,
-          rep: r.rep, artworkMissing: r.artworkMissing, vendor: r.kind === 'label' ? 'labelworks' : r.rep ? usual : null, usual, vendorRate: null,
+          rep: r.rep, artworkMissing: r.artworkMissing, vendor: r.kind === 'label' ? 'labelworks' : r.rep ? usual : null, usual, vendorRate: r.kind === 'label' ? r.vendorRate ?? null : null, cardRate: r.cardRate ?? null, paper: r.paper ?? null, orderedQty: r.qty,
           stage: r.kind === 'label' || (r.rep && usual) ? 'awarded' : 'new', due: r.expected ?? seed.asOf, est: !r.expected, hold: false, delivered: false, rem: '', quotes: [],
         });
       }
-      inbox = inbox.filter((m) => m.subject !== po.poNumber && m.subject !== `PO ${po.poNumber}`);
     },
     async sendQuoteRequests(_po, ids) {
       ids.forEach((id) => (find(id).stage = 'quote_pending'));
@@ -96,7 +109,7 @@ export function createDemoStore(): Store {
     },
     async updateVendor(key, patch) {
       const v = vendors.find((x) => x.key === key);
-      if (v) Object.assign(v, { name: patch.name, email: patch.email, phone: patch.phone || undefined, active: patch.active, slabs: patch.slabs });
+      if (v) Object.assign(v, { name: patch.name, email: patch.email, phone: patch.phone || undefined, active: patch.active, slabs: patch.slabs, address: patch.address, gstin: patch.gstin, contact: patch.contact });
     },
     async saveQuotes(qs) {
       for (const q of qs) {
@@ -111,6 +124,10 @@ export function createDemoStore(): Store {
     async sendPo(_po, _k, ids) {
       ids.forEach((id) => (find(id).stage = 'in_production'));
     },
+    async saveRateCard(card) { rateCard = card; },
+    async setLabelRates(rates) { for (const r of rates) Object.assign(find(r.itemId), { paper: r.paper, vendorRate: r.vendorRate, cardRate: r.cardRate }); },
+    async resendFailed() { /* demo: nothing fails */ },
+    async dismissFailed() { /* demo: nothing fails */ },
     async setStep(id, step, done) {
       const i = find(id);
       const s = { ...(i.steps ?? {}) };
@@ -139,6 +156,9 @@ export function createDemoStore(): Store {
     async sendReminder(who, ids, _d: Draft, send) {
       if (send) waiting.unshift({ id: `w${++n + 1}`, who, at: 'today, now', ids });
     },
+    async remindCustomer(who, mails) { for (const x of mails) waiting.unshift({ id: `w${++n + 1}`, who, at: 'today, now', ids: x.ids }); },
+    async writeCustomer() { /* demo: nothing is sent */ },
+    async trustSender(email) { setSettings(withSender(getSettings(), email)); },
     async logReply(w, date, reason) {
       for (const id of w.ids) await this.setDue(id, date, reason);
       waiting = waiting.filter((x) => x.id !== w.id);
@@ -159,7 +179,7 @@ export function createDemoStore(): Store {
           if (v === 'beta' && k === 1) return `${i.code} - no rate`;
           return `${i.code} ${(base + ((k + x * 2) % 5) / 100).toFixed(2)}`;
         });
-        inbox.unshift({ id: `r${++n}`, kind: 'vendor_reply', from: `${v}@example.test`, subject: 'RE: Request for quotation', body: lines.join('\n'), path: null, receivedAt: new Date().toISOString() });
+        inbox.unshift({ id: `r${++n}`, messageId: '', cc: '', fake: false, kind: 'vendor_reply', from: `${v}@example.test`, subject: 'RE: Request for quotation', body: lines.join('\n'), paths: [], receivedAt: new Date().toISOString() });
       });
       waiting = waiting.filter((w) => w.who !== 'carton vendors');
     },

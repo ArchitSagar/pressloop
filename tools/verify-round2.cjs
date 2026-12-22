@@ -243,7 +243,7 @@ async function audit(page, label, report) {
     await page.getByRole('button', { name: 'Save', exact: true }).click(); await page.waitForTimeout(600);
     await page.getByRole('button', { name: 'Edit reminders' }).click(); await page.waitForSelector('dialog[open]');
     await page.fill('#sv1', LONG.replace('Quotation request', 'Reminder')); await page.getByRole('button', { name: 'Save', exact: true }).click(); await page.waitForTimeout(600);
-    const ov = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, wide: [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className || e.tagName).slice(0, 5) }));
+    const ov = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, wide: [...document.querySelectorAll('main *')].filter((e) => !e.closest('.tw') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className || e.tagName).slice(0, 5) }));
     ok(ov.doc <= 0 && ov.wide.length === 0, `${tag}: Settings scrollWidth <= innerWidth with long subjects (${ov.doc})${ov.wide.length ? ' wide: ' + ov.wide.join(',') : ''}`);
     await page.screenshot({ path: `${out}/settings-${tag}.png`, fullPage: true });
     ok(errors.length === 0, `${tag}: Settings console clean${errors.length ? ': ' + errors.slice(0, 5).join(' | ') : ''}`);

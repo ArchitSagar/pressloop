@@ -1,4 +1,4 @@
-import type { BridgeFacts, OutboxStatus, ParsedPo } from '@pressloop/core';
+import type { BridgeFacts, OutboxStatus, ParsedPo, RateCard } from '@pressloop/core';
 
 export type Kind = 'box' | 'label';
 export type Stage = 'new' | 'quote_pending' | 'awarded' | 'in_production' | 'dispatched';
@@ -27,6 +27,13 @@ export interface UItem {
   quotes: { vendor: string; rate: number | null }[];
   /** production step name -> date it was done (iso). Missing means not done. */
   steps?: Record<string, string>;
+  /** label paper, once known */
+  paper?: string | null;
+  /** what the customer's rate card says for this label */
+  cardRate?: number | null;
+  /** quantity and date as first ordered: qty goes down with part deliveries and due can be moved. Null when not known. */
+  orderedQty?: number | null;
+  firstDue?: string | null;
   /** date the item was dispatched (iso), when known */
   deliveredOn?: string;
   /** progress-sheet columns kept by hand, by column name */
@@ -35,15 +42,20 @@ export interface UItem {
 
 import type { AppSettings } from './settings';
 export interface Slab { upToQty: number; rate: number }
-export interface Vendor { key: string; name: string; kind: Kind; email: string; phone?: string; active?: boolean; slabs?: Slab[] }
+export interface Vendor { key: string; name: string; kind: Kind; email: string; phone?: string; active?: boolean; slabs?: Slab[]; address?: string; gstin?: string; contact?: string }
 export interface SheetInfo { url: string; last: string | null; history: { at: string; rows: number }[]; conflicts: { at: string; text: string }[] }
-export interface Approval { id: string; who: string; to: string; subject: string; html: string; at: string; ids: string[] }
+export interface Approval { cc?: string; id: string; who: string; to: string; subject: string; html: string; at: string; ids: string[]; files?: string[] }
 export interface LogRow { at: string; text: string }
 export interface QuoteResp { vendor: string; hours: number; n: number }
 export interface Waiting { id: string; who: string; at: string; ids: string[] }
 export interface Slip { po: string; code: string; from: string; to: string; reason: string; at: string }
-export interface InboxMail { id: string; kind: string; from: string; subject: string; body: string; path: string | null; receivedAt: string }
-export interface Draft { vendorKey: string; to: string; subject: string; html: string }
+/** The customer mail a PO came in, so a message about that PO can answer it. */
+export interface PoMail { messageId: string; from: string; cc: string; subject: string }
+export interface InboxMail { messageId: string; cc: string; /** Gmail found the sender to be fake */ fake: boolean; id: string; kind: string; from: string; subject: string; body: string; paths: string[]; receivedAt: string }
+export interface Draft { vendorKey: string; to: string; cc?: string; /** the Gmail message this answers */ replyTo?: string; subject: string; html: string; attachment?: { name: string; bytes: Uint8Array } }
+
+export interface LabelRate { itemId: string; paper: string | null; vendorRate: number | null; cardRate: number | null }
+export interface FailedMail { cc?: string; id: string; to: string; subject: string; html: string; files: string[]; error: string; at: string }
 
 /** One email kept as a real Gmail draft, as the screens see it. */
 export interface OutboxView {
@@ -94,17 +106,25 @@ export interface Snapshot {
   outbox?: OutboxView[];
   /** last heartbeat and last failure of the Gmail bridge; absent in demo */
   bridge?: BridgeFacts;
+  /** fixed label rates in use, null when none is loaded */
+  rateCard: RateCard | null;
+  /** PO number -> the mail it came in */
+  poMail: Record<string, PoMail>;
+  /** emails that did not go out */
+  failedMail: FailedMail[];
 }
 
 export interface ImportRow {
   code: string; desc: string; qty: number; poRate: number; expected: string | null;
   kind: Kind; sr: number; rep: boolean; artworkMissing: boolean;
+  paper?: string | null; vendorRate?: number | null; cardRate?: number | null;
 }
 
 export interface Store {
   mode: 'demo' | 'live';
   load(): Promise<Snapshot>;
-  importPo(po: ParsedPo, rows: ImportRow[]): Promise<void>;
+  /** messageId is the Gmail message the PO came in, when it came by mail */
+  importPo(po: ParsedPo, rows: ImportRow[], messageId?: string): Promise<void>;
   sendQuoteRequests(po: string, itemIds: string[], drafts: Draft[]): Promise<void>;
   /** same as sendQuoteRequests but each email becomes a real Gmail draft that the owner sends later */
   queueGmailDrafts(po: string, itemIds: string[], drafts: Draft[]): Promise<void>;
@@ -124,6 +144,10 @@ export interface Store {
   saveQuotes(q: { itemId: string; vendor: string; rate: number }[], inboxId?: string): Promise<void>;
   award(a: { itemId: string; vendor: string; rate: number | null; decidedBy: string }[]): Promise<void>;
   sendPo(po: string, kind: Kind, itemIds: string[], drafts: Draft[]): Promise<void>;
+  saveRateCard(card: RateCard): Promise<void>;
+  setLabelRates(rates: LabelRate[]): Promise<void>;
+  resendFailed(id: string, to: string): Promise<void>;
+  dismissFailed(id: string): Promise<void>;
   markArtwork(itemIds: string[]): Promise<void>;
   setStep(itemId: string, step: string, done: boolean): Promise<void>;
   recordDelivery(rows: { itemId: string; arrived: number }[]): Promise<void>;
@@ -133,10 +157,16 @@ export interface Store {
   setExtra(itemId: string, col: string, value: string): Promise<void>;
   setDue(itemId: string, date: string, reason: string): Promise<void>;
   sendReminder(who: string, itemIds: string[], draft: Draft, send: boolean): Promise<void>;
+  /** all mails of one reminder to the customer, queued together or not at all */
+  remindCustomer(who: string, mails: { ids: string[]; draft: Draft }[]): Promise<void>;
+  /** a mail to the customer that is not a reminder */
+  writeCustomer(po: string, draft: Draft): Promise<void>;
   logReply(w: Waiting, date: string, reason: string): Promise<void>;
   addVendor(name: string, email: string, kind: Kind): Promise<void>;
   updateSettings?(s: AppSettings, renames: { kind: 'carton' | 'label'; from: string; to: string }[]): Promise<void>;
-  updateVendor?(key: string, patch: { name: string; email: string; phone: string; active: boolean; slabs?: Slab[] }): Promise<void>;
+  /** remembers a customer address on top of the newest saved list */
+  trustSender(email: string): Promise<void>;
+  updateVendor?(key: string, patch: { name: string; email: string; phone: string; active: boolean; slabs?: Slab[]; address?: string; gstin?: string; contact?: string }): Promise<void>;
   markInboxDone(id: string): Promise<void>;
   fetchPdf?(path: string): Promise<Uint8Array>;
   /** demo only: make vendors reply to a quote request */

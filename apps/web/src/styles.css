@@ -829,3 +829,11 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
   .btn,.btn svg,.ib,.link svg,.chip,.field,.field .chev,.day,.seg button,.sw,.sw span,.kpi,.kpi b,.pocard,.pocard::after,
   .cbar,.cbar .go,.rchip,.bs-list a,.nsw .track,.nsw .knob,.vp-btn,.kpi-in,.kpi-go,.opt-dot::after{transition:none}
 }
+
+/* label rates */
+.lrates{margin-top:18px}.lrates .note{margin:8px 0}
+.lrates td .pill,.resp td .pill{white-space:normal}
+dialog [aria-live]>.note{margin-top:12px}
+.note ul{margin:6px 0 0;padding-left:18px;list-style:disc}
+textarea.short{height:84px;min-height:64px;font:inherit}
+input[type=file]:focus-visible{outline:none}label:has(+input[type=file]:focus-visible){outline:2px solid var(--focus);outline-offset:2px}

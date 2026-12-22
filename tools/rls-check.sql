@@ -1,9 +1,10 @@
--- RLS and rule check for migrations 09 (push), 10 (Gmail drafts), 11 (vendor step links) and 12 (vendor lookup stepper).
+-- RLS and rule check for migrations 09 (push), 10 (Gmail drafts), 11 (vendor step links) 12 (vendor lookup stepper)
+-- and 13 (label rates).
 -- Run against the live TEST project with the SQL editor or psql as the postgres role:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tools/rls-check.sql
 -- Everything runs inside one transaction that is rolled back at the end, so no row remains.
 -- Every check prints "PASS <name>". A failed check stops the script with "FAIL <name>".
--- It needs migrations 01 to 12 applied. It creates its own tenants and users inside the transaction.
+-- It needs migrations 01 to 13 applied. It creates its own tenants and users inside the transaction.
 begin;
 
 create temp table results (name text);
@@ -302,6 +303,46 @@ reset role;
 set local role anon;
 select pg_temp.denied('anon cannot read push_subscriptions', $$select 1 from push_subscriptions$$);
 select pg_temp.denied('anon cannot read notifications', $$select 1 from notifications$$);
+reset role;
+
+-- ---------- migration 13: label rates, failed emails, files ----------
+select pg_temp.eq('ordered_qty is filled in from qty', (select ordered_qty::text from po_items where id = 'a7000000-0000-0000-0000-000000000003'), '800');
+update po_items set qty = 300 where id = 'a7000000-0000-0000-0000-000000000003';
+select pg_temp.eq('ordered_qty stays when a part delivery lowers qty', (select ordered_qty::text from po_items where id = 'a7000000-0000-0000-0000-000000000003'), '800');
+insert into tenant_members (tenant_id, user_id, role) values ('a0000000-0000-0000-0000-00000000000a', 'a2000000-0000-0000-0000-000000000002', 'staff') on conflict do nothing;
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, status, delivery_mode, attachment_paths) values ('ac000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-00000000000a', 'purchase_order', 'v@v.test', 's', 'b', 'failed', 'direct', '["x"]');
+insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, status, delivery_mode, attachment_paths) values ('ac000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-00000000000a', 'purchase_order', 'v@v.test', 's', 'b', 'failed', 'direct', '[]');
+insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, status, delivery_mode, attachment_paths) values ('ac000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-00000000000a', 'purchase_order', 'v@v.test', 's', 'b', 'failed', 'gmail_draft', '[]');
+select pg_temp.eq('users have no right to remove rate cards', (select has_table_privilege('authenticated', 'rate_cards', 'delete')::text), 'false');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a2000000-0000-0000-0000-000000000002', true), set_config('request.jwt.claims', '{"sub":"a2000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+select pg_temp.denied('staff cannot make the settings', $$insert into tenant_settings (tenant_id, settings) values ('a0000000-0000-0000-0000-00000000000a', '{}') on conflict (tenant_id) do update set settings = excluded.settings$$);
+select pg_temp.rows('staff cannot change who is trusted', $$update tenant_settings set settings = settings$$, 0);
+select pg_temp.denied('staff cannot save a rate card', $$insert into rate_cards (tenant_id, card) values ('a0000000-0000-0000-0000-00000000000a', '{"rows":[]}')$$);
+select pg_temp.rows('staff cannot send a failed email again', $$update email_outbox set status = 'approved', approved_at = now() where id = 'ac000000-0000-0000-0000-000000000001'$$, 0);
+select pg_temp.denied('staff cannot put a file on an email', $$insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, status, delivery_mode, attachment_paths) values ('ac000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-00000000000a', 'purchase_order', 'v@v.test', 's', 'b', 'draft', 'direct', '["a0/outgoing/x/y.pdf"]')$$);
+select pg_temp.rows('staff can still prepare an email without files', $$insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, status, delivery_mode, attachment_paths) values ('ac000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-00000000000a', 'purchase_order', 'v@v.test', 's', 'b', 'draft', 'direct', '[]')$$, 1);
+select set_config('request.jwt.claim.sub', 'a1000000-0000-0000-0000-000000000001', true), set_config('request.jwt.claims', '{"sub":"a1000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select pg_temp.rows('the owner saves a rate card', $$insert into rate_cards (tenant_id, card) values ('a0000000-0000-0000-0000-00000000000a', '{"rows":[]}')$$, 1);
+select pg_temp.denied('a rate card needs rows', $$insert into rate_cards (tenant_id, card) values ('a0000000-0000-0000-0000-00000000000a', '{"slabs":[]}')$$);
+select pg_temp.denied('a saved rate card cannot be changed', $$update rate_cards set card = card$$);
+select pg_temp.eq('the owner reads the rate card', (select count(*)::text from rate_cards), '1');
+select pg_temp.rows('the owner attaches a file', $$insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, status, delivery_mode, attachment_paths) values ('ac000000-0000-0000-0000-000000000006', 'a0000000-0000-0000-0000-00000000000a', 'purchase_order', 'v@v.test', 's', 'b', 'draft', 'direct', '["a0/outgoing/x/y.pdf"]')$$, 1);
+select pg_temp.rows('the owner saves the settings', $$insert into tenant_settings (tenant_id, settings) values ('a0000000-0000-0000-0000-00000000000a', '{}') on conflict (tenant_id) do update set settings = excluded.settings$$, 1);
+select pg_temp.rows('an email can answer a mail with others in copy', $$insert into email_outbox (tenant_id, kind, to_email, subject, body_html, status, delivery_mode, cc_emails, reply_to_message_id) values ('a0000000-0000-0000-0000-00000000000a', 'other', 'v@v.test', 's', 'b', 'draft', 'direct', 'x@v.test', 'g1')$$, 1);
+select pg_temp.rows('the owner sends a failed email again', $$update email_outbox set status = 'approved', to_email = 'w@v.test', approved_at = now() where id = 'ac000000-0000-0000-0000-000000000001'$$, 1);
+select pg_temp.rows('the owner puts a failed email aside', $$update email_outbox set status = 'cancelled' where id = 'ac000000-0000-0000-0000-000000000002'$$, 1);
+select pg_temp.rows('a failed Gmail draft cannot skip its review', $$update email_outbox set status = 'approved', approved_at = now() where id = 'ac000000-0000-0000-0000-000000000003'$$, 0);
+select set_config('request.jwt.claim.sub', 'a2000000-0000-0000-0000-000000000002', true), set_config('request.jwt.claims', '{"sub":"a2000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+select pg_temp.eq('staff cannot read the rate card', (select count(*)::text from rate_cards), '0');
+select set_config('request.jwt.claim.sub', 'b1000000-0000-0000-0000-000000000001', true), set_config('request.jwt.claims', '{"sub":"b1000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select pg_temp.eq('another business sees no rate cards', (select count(*)::text from rate_cards), '0');
+select pg_temp.denied('another business cannot add a rate card here', $$insert into rate_cards (tenant_id, card) values ('a0000000-0000-0000-0000-00000000000a', '{"rows":[]}')$$);
+select pg_temp.rows('another business cannot send our failed email', $$update email_outbox set status = 'approved', approved_at = now() where id = 'ac000000-0000-0000-0000-000000000001'$$, 0);
+reset role;
+set local role anon;
+select pg_temp.denied('anon cannot read rate_cards', $$select 1 from rate_cards$$);
 reset role;
 
 select count(*) || ' checks passed' as summary from results;

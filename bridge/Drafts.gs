@@ -14,7 +14,7 @@
  * Failures are loud: every run writes a 'bridge_heartbeat' audit row (one row, updated in place), and a failure writes
  * a 'bridge.error' audit row with the message. The app reads both. Run bridgeCheck() from the editor to see the verdict.
  */
-var BRIDGE_VERSION = 'drafts-2026-12-15.2';
+var BRIDGE_VERSION = 'drafts-2026-12-22.2';
 var REQUIRED_PROPS = ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'TENANT_ID'];
 var DRAFT_OPEN = 'draft_requested,gmail_draft,send_requested';
 var DRAFT_MAX_ATTEMPTS = 5;
@@ -323,7 +323,7 @@ function recordBridgeError(where, e) {
 }
 
 function recordHeartbeat(problem) {
-  try { upsertBridgeAudit('bridge_heartbeat', { version: BRIDGE_VERSION, ok: !problem, error: problem ? String(problem).slice(0, 300) : null }); }
+  try { upsertBridgeAudit('bridge_heartbeat', { version: BRIDGE_VERSION, attachments: typeof outboxAttachments === 'function', ok: !problem, error: problem ? String(problem).slice(0, 300) : null }); }
   catch (e) { console.error('heartbeat not saved: ' + e); }
 }
 

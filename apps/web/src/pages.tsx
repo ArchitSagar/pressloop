@@ -7,6 +7,7 @@ import { Select } from './controls';
 import { stepsOf, stuckOf } from './tracker';
 import { useTheme } from './theme';
 import { getSettings } from './settings';
+import { LabelSettings } from './labels';
 import { InstallGuide, NotificationSettings } from './notify';
 import { createDemoPush, createLivePush } from './pwa';
 import { supabase } from './liveStore';
@@ -246,7 +247,7 @@ export function ThemeSwitch() {
   return <div className="seg seg-ic" role="group" aria-label="Theme">{opts.map(([k, l, ic]) => <button key={k} type="button" aria-pressed={pref === k} title={l} onClick={() => set(k)}>{ic}<span className="seg-l">{l}</span></button>)}</div>;
 }
 
-const EDIT_NAME = { reminders: 'reminders', customer: 'customer emails', email: 'vendor emails', steps: 'production steps' } as const;
+const EDIT_NAME = { reminders: 'reminders', customer: 'client', email: 'vendor emails', steps: 'production steps' } as const;
 
 export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
   const { snap } = c;
@@ -276,6 +277,8 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
         <p className="mut sm">A switched-off vendor keeps its history but gets no new quote requests.</p>
       </section>
 
+      <LabelSettings c={c} />
+
       <div className="pocards" style={{ marginTop: 14 }}>
         <section className="card"><div className="setrow"><h2>Reminders</h2>{edit('reminders')}</div>
           <p>Sent from your own Gmail, only after you press Send.</p>
@@ -284,11 +287,11 @@ export function Settings({ c, onSignOut }: { c: Ctx; onSignOut?: () => void }) {
             <dt>Subject</dt><dd>{st.reminders.vendorSubject} · N items</dd>
             <dt>Automatic</dt><dd>{st.reminders.auto.mode === 'off' ? 'Off. You send them yourself.' : `${st.reminders.auto.mode === 'approve' ? 'Waits for your approval' : 'Sent without asking'}, ${st.reminders.auto.repeat === 'daily' ? 'every day until fixed' : 'once per late item'}, around ${st.reminders.auto.hour % 12 === 0 ? 12 : st.reminders.auto.hour % 12}:00 ${st.reminders.auto.hour < 12 ? 'am' : 'pm'}`}</dd>
           </dl></section>
-        <section className="card"><div className="setrow"><h2>Customer emails</h2>{edit('customer')}</div>
-          <p>{snap.customerName} is your only customer. Its PO PDFs are read automatically.</p>
+        <section className="card"><div className="setrow"><h2>Client: {snap.customerName}</h2>{edit('customer')}</div>
+          <p>POs are read from these addresses, and mails to {snap.customerName} go to them.</p>
           <dl className="kv">
-            <dt>Artwork to</dt><dd>{st.customer.email || 'No address saved yet'}</dd>
-            <dt>Subject</dt><dd>{st.customer.artworkSubject} · N items</dd>
+            <dt>Addresses</dt><dd>{st.customer.senders.length ? st.customer.senders.map((x) => <div key={x} className="wrapany">{x.startsWith('@') ? `Everyone at ${x}` : x}</div>) : 'No address saved yet'}</dd>
+            <dt>Artwork subject</dt><dd>{st.customer.artworkSubject} · N items</dd>
           </dl></section>
         <section className="card"><div className="setrow"><h2>Vendor emails</h2>{edit('email')}</div>
           <dl className="kv">

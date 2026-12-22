@@ -32,7 +32,10 @@ function autoRemindersNow() { runAutoReminders(true); }
 function runAutoReminders(force) {
   var c = CFG();
   var set = rest('get', '/rest/v1/tenant_settings?tenant_id=eq.' + c.tenant + '&select=settings');
-  var rem = ((set && set[0] && set[0].settings) || {}).reminders || {};
+  var saved = (set && set[0] && set[0].settings) || {};
+  var rem = saved.reminders || {};
+  // Cartons stay on hold until the owner switches them back on in Settings.
+  var labelsOnly = saved.labelsOnly !== false;
   var a = rem.auto || {};
   if (a.mode !== 'approve' && a.mode !== 'auto') return;
   var now = new Date();
@@ -47,7 +50,7 @@ function runAutoReminders(force) {
   var cutoff = autoDay(new Date(now.getTime() - grace * 864e5));
 
   var items = rest('get', '/rest/v1/po_items?tenant_id=eq.' + c.tenant + '&archived_at=is.null&stage=eq.in_production&expected_delivery=lt.' + cutoff +
-    '&select=id,qty,expected_delivery,remarks,items(code,description),purchase_orders(po_number),vendors(id,name,email)&limit=3000') || [];
+    '&select=id,qty,expected_delivery,remarks,items(code,description,type),purchase_orders(po_number),vendors(id,name,email)&limit=3000') || [];
   // When each item was last chased, and when its date last changed.
   var lastChase = {};
   (rest('get', '/rest/v1/audit_log?tenant_id=eq.' + c.tenant + '&action=in.(chase.sent,chase.auto)&select=at,action,detail&order=id.desc&limit=600') || []).forEach(function (r) {
@@ -66,7 +69,7 @@ function runAutoReminders(force) {
 
   var by = {};
   items.forEach(function (x) {
-    if (!x.vendors || !x.vendors.email || /HOLD/i.test(x.remarks || '') || pending[x.id]) return;
+    if (!x.vendors || !x.vendors.email || /HOLD/i.test(x.remarks || '') || pending[x.id] || (labelsOnly && x.items.type === 'carton')) return;
     var lc = lastChase[x.id];
     var ok = !lc || (a.repeat === 'daily' ? autoDay(new Date(lc)) < today : (lastDate[x.id] && lc < lastDate[x.id]));
     if (!ok) return;

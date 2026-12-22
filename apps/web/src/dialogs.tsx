@@ -7,10 +7,11 @@ import { fmt, inr, add } from './model';
 import { X as XIcon, X, Plus, ChevronUp, ChevronDown, Award as AwardIcon, CalendarClock, Check, Save, Send as SendIcon, Truck, UserPlus } from 'lucide-react';
 import { Choice, DatePick, Select } from './controls';
 import { fill, getSettings } from './settings';
-import { normalizePhone } from '@pressloop/core';
+import { cleanEmail, companyDomain, normalizePhone } from '@pressloop/core';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
-import { REASONS, type Draft, type Kind, type UItem } from './store';
+import { REASONS, type Draft, type Kind, type PoMail, type UItem } from './store';
 import { OutboxD, TrackerD } from './outbox';
+import { attachOrder, Blocks, dueText, FailedD, LabelOrderD, LabelRatesD, orderBlocks, PreviewPdf, RateCardD, rateGaps, vendorOrder } from './labels';
 
 const cfg = validateConfig(cfgRaw);
 const SIGN = 'Thanks,\nArjun Print and Pack';
@@ -38,6 +39,80 @@ function useDraft(to: string, subj: string, intro: string) {
   return { t, setT, s, setS, i, setI };
 }
 
+/** One mail to the customer per PO mail it is about, each as an answer to that mail. POs without a known mail share one new mail. */
+function customerMails(c: Ctx, its: UItem[]) {
+  const groups = new Map<string, { mail: PoMail | null; its: UItem[] }>();
+  its.forEach((i) => { const mail = c.snap.poMail[i.po] ?? null, k = mail?.messageId ?? ''; groups.set(k, { mail, its: [...(groups.get(k)?.its ?? []), i] }); });
+  return [...groups.values()];
+}
+
+function CustomerMail({ k, mail, subject, intro: first, cols, rows, outro, onDraft }: { k: number; mail: PoMail | null; subject: string; intro: string; cols: string[]; rows: (string | number)[][]; outro: string; onDraft(d: Draft): void }) {
+  const [cc, setCc] = useState(mail?.cc ?? '');
+  const f = useDraft(mail?.from ?? getSettings().customer.email, mail ? `Re: ${mail.subject.replace(/^(re:\s*)+/i, '')}` : subject, first);
+  onDraft({ vendorKey: 'biodeal', to: f.t, cc: cc.trim(), subject: f.s, html: mailHtml(f.i, cols, rows, outro), ...(mail ? { replyTo: mail.messageId } : {}) });
+  return (
+    <div className="mail">
+      {mail && <p className="mut sm">Goes out as an answer in the mail thread this PO came in.</p>}
+      <label htmlFor={`cmt${k}`}>To</label><input id={`cmt${k}`} type="email" value={f.t} onChange={(e) => f.setT(e.target.value)} />
+      <label htmlFor={`cmc${k}`}>Copy to</label><input id={`cmc${k}`} type="text" value={cc} onChange={(e) => setCc(e.target.value)} />
+      {mail ? <p className="mut sm">Subject: {f.s}</p> : <><label htmlFor={`cms${k}`}>Subject</label><input id={`cms${k}`} type="text" value={f.s} onChange={(e) => f.setS(e.target.value)} /></>}
+      <label htmlFor={`cmi${k}`}>Message</label><textarea id={`cmi${k}`} className="short" value={f.i} onChange={(e) => f.setI(e.target.value)} />
+      <div className="tw" dangerouslySetInnerHTML={{ __html: mailTableHtml(cols, rows).replace('<table ', '<table class="mt" ') }} />
+      <p className="outro" dangerouslySetInnerHTML={{ __html: esc(outro).replace(/\n/g, '<br>') }} />
+    </div>
+  );
+}
+
+/** Every address must be real before anything is queued. Returns what is wrong, or ''. */
+const badAddress = (ds: Draft[]) => {
+  for (const d of ds) for (const x of [d.to, ...(d.cc ?? '').split(',').filter((y) => y.trim())]) if (!cleanEmail(x)) return x.trim() ? `"${x.trim()}" is not an email address.` : 'Enter the address to send to.';
+  return '';
+};
+
+/** Missing artwork, asked from the people who sent the PO. */
+function RemindCustomer({ c, its }: { c: Ctx; its: UItem[] }) {
+  const { m } = c, name = c.snap.customerName;
+  const [groups] = useState(() => customerMails(c, its)), [err, setErr] = useState('');
+  const drafts: Draft[] = [];
+  const cols = ['PO', 'Item Code', 'RM/PM Material', 'Order Qty', 'Due', 'Status'];
+  const go = () => {
+    const bad = badAddress(drafts);
+    if (bad) { setErr(bad); return; }
+    c.dlg(null);
+    void c.run(() => c.store.remindCustomer(name, groups.map((g, n) => ({ ids: g.its.map((i) => i.id), draft: drafts[n]! }))), `Reminder to ${name} queued. It now shows under Waiting for replies.`);
+  };
+  return (
+    <Dlg title={`Reminder to ${name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} />{groups.length > 0 && <button className="btn pri" onClick={go}><SendIcon size={18} aria-hidden="true" />{groups.length > 1 ? `Send ${groups.length} mails` : 'Send from Gmail'}</button>}</>}>
+      {!groups.length && <p className="mut emptyline"><Check size={18} aria-hidden="true" />Nothing is late for {name}, so there is nothing to chase.</p>}
+      {groups.map((g, n) => <CustomerMail key={g.mail?.messageId ?? 'new'} k={n} mail={g.mail} subject={`${getSettings().customer.artworkSubject} · ${g.its.length} item${g.its.length === 1 ? '' : 's'}`}
+        intro={`Hello ${name} team,\n\nPlease share the pending artwork for these items so we can keep to the delivery date:`} cols={cols}
+        rows={g.its.map((i) => [i.po, i.code, i.desc, i.qty, fmt(i.due), m.days(i.due) > 0 ? `${m.days(i.due)} days late` : ''])} outro={`Please reply in this email with the date.\n\n${SIGN}`} onDraft={(d) => { drafts[n] = d; }} />)}
+      {err && <p className="flag" role="alert">{err}</p>}
+      {groups.length > 0 && <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'It goes out from your Gmail within a few minutes of pressing Send.'}</p>}
+    </Dlg>
+  );
+}
+
+/** Labels whose PO rate differs from the customer's card. The vendor's rate is never shown here. */
+function RateMailD({ c, po }: { c: Ctx; po: string }) {
+  const [its] = useState(() => rateGaps(c.snap.items.filter((i) => i.po === po))), [err, setErr] = useState('');
+  const name = c.snap.customerName, drafts: Draft[] = [];
+  const go = () => {
+    const bad = badAddress(drafts);
+    if (bad) { setErr(bad); return; }
+    c.dlg(null);
+    void c.run(() => c.store.writeCustomer(po, drafts[0]!), `Mail to ${name} queued.`);
+  };
+  return (
+    <Dlg title={`Write to ${name} about ${po}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={go}><SendIcon size={18} aria-hidden="true" />Send from Gmail</button></>}>
+      <CustomerMail k={0} mail={c.snap.poMail[po] ?? null} subject={`Rates on PO ${po}`} intro={`Hello ${name} team,\n\nThe rates of these items on PO ${po} differ from our rate card. Please check and confirm:`}
+        cols={['Item Code', 'RM/PM Material', 'Order Qty', 'PO rate', 'Rate card']} rows={its.map((i) => [i.code, i.desc, i.orderedQty ?? i.qty, i.poRate, i.cardRate!])} outro={SIGN} onDraft={(d) => { drafts[0] = d; }} />
+      {err && <p className="flag" role="alert">{err}</p>}
+      <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'It goes out from your Gmail within a few minutes of pressing Send.'}</p>
+    </Dlg>
+  );
+}
+
 function Remind({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'remind' }> }) {
   const { m, snap } = c;
   const bio = d.who === 'biodeal';
@@ -49,13 +124,14 @@ function Remind({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'remind' }> }) {
   })));
   if (!ids.length && !bio && d.po) snap.items.filter((i) => i.po === d.po && i.vendor === d.who && !i.delivered).forEach((i) => ids.push(i.id));
   const its = ids.map((id) => m.byId.get(id)!);
-  const name = bio ? 'Biodeal' : m.vname(d.who);
-  const email = bio ? getSettings().customer.email :  (snap.vendors.find((v) => v.key === d.who)?.email ?? '');
-  const f = useDraft(email, (bio ? getSettings().customer.artworkSubject : getSettings().reminders.vendorSubject) + ` · ${its.length} item${its.length === 1 ? '' : 's'}`,
-    bio ? 'Hello Biodeal team,\n\nPlease share the pending artwork for these items so we can keep to the delivery date:' : `Hello ${name},\n\nPlease confirm a firm delivery date for these items. They are past their due date:`);
+  const name = m.vname(d.who);
+  const email = snap.vendors.find((v) => v.key === d.who)?.email ?? '';
+  const f = useDraft(email, getSettings().reminders.vendorSubject + ` · ${its.length} item${its.length === 1 ? '' : 's'}`,
+    `Hello ${name},\n\nPlease confirm a firm delivery date for these items. They are past their due date:`);
   const cols = ['PO', 'Item Code', 'RM/PM Material', 'Order Qty', 'Due', 'Status'];
   const rows = its.map((i) => [i.po, i.code, i.desc, i.qty, fmt(i.due), m.days(i.due) > 0 ? `${m.days(i.due)} days late` : '']);
   const outro = `Please reply in this email with the date.\n\n${SIGN}`;
+  if (bio) return <RemindCustomer c={c} its={its} />;
   const go = (send: boolean) => {
     const draft: Draft = { vendorKey: d.who, to: f.t, subject: f.s, html: mailHtml(f.i, cols, rows, outro) };
     c.dlg(null);
@@ -212,7 +288,7 @@ function Award({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'award' }> }) {
 function SendMail({ c, k, vname, its, kind, onDraft, email }: { c: Ctx; k: number; vname: string; its: UItem[]; kind: Kind; onDraft(x: Draft): void; email: string; vkey: string }) {
   const f = useDraft(email, fill(getSettings().email.poSubject, { po: its[0]?.po ?? '', vendor: vname }), `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
   const cols = ['Item Code', 'RM/PM Material', 'ORDER QTY', 'Rate (₹)', 'Delivery'];
-  const rows = its.map((i) => [i.code, i.desc, i.qty, i.vendorRate != null ? String(i.vendorRate) : kind === 'label' ? 'Fixed rate' : '-', fmt(i.due)]);
+  const rows = its.map((i) => [i.code, i.desc, i.qty, i.vendorRate != null ? String(i.vendorRate) : '-', kind === 'label' ? dueText(i) : fmt(i.due)]);
   const outro = `Please confirm the delivery dates.\n\n${SIGN}`;
   onDraft({ vendorKey: its[0]?.vendor ?? '', to: f.t, subject: f.s, html: mailHtml(f.i, cols, rows, outro) });
   void c;
@@ -223,9 +299,27 @@ function Send({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'send' }> }) {
   const its = c.snap.items.filter((i) => i.po === d.po && i.kind === d.kind && !i.delivered && i.stage === 'awarded');
   const keys = [...new Set(its.map((i) => i.vendor).filter(Boolean))] as string[];
   const drafts: Record<string, Draft> = {};
+  const label = d.kind === 'label';
+  const vendorOf = (k: string) => c.snap.vendors.find((v) => v.key === k);
+  const mine = (k: string) => its.filter((i) => i.vendor === k);
+  const [notice, setNotice] = useState(label && its.length > 0 && its.every((i) => i.rep) ? 'ALL REPEAT JOBS//MAKE SURE TO MATCH PREVIOUS SUPPLY' : '');
+  const blocks = label ? [...new Set(keys.flatMap((k) => orderBlocks(c, mine(k), vendorOf(k))))] : [];
+  const past = label ? its.filter((i) => !i.est && i.due < c.snap.today) : [];
+  const send = () => {
+    if (keys.some((k) => !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(drafts[k]!.to.trim()))) { c.toast('Enter one full email address for the vendor first.'); return; }
+    c.dlg(null);
+    void c.run(async () => {
+      const list = await Promise.all(keys.map(async (k) => (label ? { ...drafts[k]!, attachment: await attachOrder(vendorOrder(c, d.po, mine(k), vendorOf(k)!, notice), `Labels-Purchase order - ${d.po}.pdf`) } : drafts[k]!)));
+      await c.store.sendPo(d.po, d.kind, its.map((i) => i.id), list);
+    }, 'PO queued. The vendor clock starts today.');
+  };
   return (
-    <Dlg title={d.kind === 'box' ? 'Review PO emails' : 'Review PO email to the label vendor'} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.sendPo(d.po, d.kind, its.map((i) => i.id), keys.map((k) => drafts[k]!)), 'PO queued. The vendor clock starts today.'); }}><SendIcon size={18} aria-hidden="true" />{`Send ${keys.length} email${keys.length > 1 ? 's' : ''}${c.store.mode === 'demo' ? ' (demo)' : ''}`}</button></>}>
-      {keys.map((k, n) => <SendMail key={k} c={c} k={n} vkey={k} vname={c.m.vname(k)} its={its.filter((i) => i.vendor === k)} kind={d.kind} email={c.snap.vendors.find((v) => v.key === k)?.email ?? ''} onDraft={(x) => { drafts[k] = x; }} />)}
+    <Dlg title={d.kind === 'box' ? 'Review PO emails' : 'Review PO email to the label vendor'} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!keys.length || blocks.length > 0} onClick={send}><SendIcon size={18} aria-hidden="true" />{`Send ${keys.length} email${keys.length > 1 ? 's' : ''}${c.store.mode === 'demo' ? ' (demo)' : ''}`}</button></>}>
+      <Blocks list={blocks} />
+      {past.length > 0 && <div className="note"><b>{past.length} delivery date{past.length === 1 ? ' is' : 's are'} already past:</b> {past.map((i) => `${i.code} (${fmt(i.due)})`).join(', ')}. Change them on the PO page if the vendor should get a new date.</div>}
+      {label && <><label htmlFor="pono">Highlighted line on the PDF (optional)</label><input id="pono" type="text" value={notice} onChange={(e) => setNotice(e.target.value)} />
+        {blocks.length === 0 && keys.map((k) => <PreviewPdf key={k} c={c} order={() => vendorOrder(c, d.po, mine(k), vendorOf(k)!, notice)} />)}</>}
+      {keys.map((k, n) => <SendMail key={k} c={c} k={n} vkey={k} vname={c.m.vname(k)} its={mine(k)} kind={d.kind} email={c.snap.vendors.find((v) => v.key === k)?.email ?? ''} onDraft={(x) => { drafts[k] = x; }} />)}
       <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'The vendor gets the PO from your Gmail within a few minutes.'}</p>
     </Dlg>
   );
@@ -258,27 +352,31 @@ function VendorD({ c }: { c: Ctx }) {
 
 function VendorEditD({ c, vkey }: { c: Ctx; vkey: string }) {
   const v = (c.snap.allVendors ?? c.snap.vendors).find((x) => x.key === vkey)!;
-  const [name, setName] = useState(v.name), [email, setEmail] = useState(v.email), [phone, setPhone] = useState(v.phone ?? ''), [active, setActive] = useState(v.active !== false);
+  const [name, setName] = useState(v.name), [email, setEmail] = useState(v.email), [phone, setPhone] = useState(v.phone ?? ''), [address, setAddress] = useState(v.address ?? ''), [gstin, setGstin] = useState(v.gstin ?? ''), [contact, setContact] = useState(v.contact ?? ''), [active, setActive] = useState(v.active !== false);
   const [slabs, setSlabs] = useState<{ upToQty: string; rate: string }[]>((v.slabs ?? []).map((s) => ({ upToQty: String(s.upToQty), rate: String(s.rate) })));
   const [err, setErr] = useState('');
   const save = () => {
     if (!name.trim()) { setErr('Enter the vendor name.'); return; }
+    if (email.trim() && !cleanEmail(email)) { setErr('Enter a valid email address, or leave it empty.'); return; }
     if (phone.trim() && !normalizePhone(phone)) { setErr('Enter the phone number with country code, for example 91 98765 43210, or leave it empty.'); return; }
     const parsed = slabs.filter((s) => s.upToQty || s.rate).map((s) => ({ upToQty: Number(s.upToQty), rate: Number(s.rate) }));
     if (parsed.some((s) => !(s.upToQty > 0) || !(s.rate > 0))) { setErr('Each slab needs a quantity and a rate above zero.'); return; }
     if (parsed.some((s, n) => n > 0 && s.upToQty <= parsed[n - 1]!.upToQty)) { setErr('Slab quantities must go up from one row to the next.'); return; }
     c.dlg(null);
-    void c.run(() => c.store.updateVendor!(vkey, { name: name.trim(), email: email.trim(), phone: phone.trim(), active, slabs: v.kind === 'label' ? parsed : undefined }), `${name.trim()} saved.`);
+    void c.run(() => c.store.updateVendor!(vkey, { name: name.trim(), email: cleanEmail(email) ?? '', phone: phone.trim(), active, slabs: v.kind === 'label' ? parsed : undefined, address: address.trim(), gstin: gstin.trim(), contact: contact.trim() }), `${name.trim()} saved.`);
   };
   return (
     <Dlg title={`Edit ${v.name}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" onClick={save}><Save size={18} aria-hidden="true" />Save vendor</button></>}>
       <label htmlFor="ven">Name</label><input id="ven" type="text" value={name} onChange={(e) => setName(e.target.value)} />
       <label htmlFor="vee">Email</label><input id="vee" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <label htmlFor="vad">Address, as printed on the PO</label><textarea id="vad" className="short" value={address} onChange={(e) => setAddress(e.target.value)} />
+      <label htmlFor="vgs">GSTIN</label><input id="vgs" type="text" value={gstin} onChange={(e) => setGstin(e.target.value)} />
+      <label htmlFor="vco">Contact person</label><input id="vco" type="text" value={contact} onChange={(e) => setContact(e.target.value)} />
       <label htmlFor="vph">WhatsApp number (optional)</label><input id="vph" type="tel" inputMode="tel" autoComplete="off" placeholder="91 98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} />
       <p className="mut sm">With country code. Used only to open a WhatsApp chat when you send a tracker. Keep it empty if the vendor has not agreed to get messages.</p>
       <label>Status</label><Choice label="Status" value={active ? 'on' : 'off'} options={[{ value: 'on', label: 'Active' }, { value: 'off', label: 'Switched off' }]} onChange={(x) => setActive(x === 'on')} />
       <p className="mut sm">Makes {v.kind === 'box' ? 'cartons' : 'labels'}. Switching a vendor off keeps its history and stops new requests.</p>
-      {v.kind === 'label' && <fieldset className="slabs"><legend>Price slabs (rate per piece)</legend>
+      {v.kind === 'label' && !c.snap.rateCard && <fieldset className="slabs"><legend>Price slabs (rate per piece)</legend>
         {slabs.map((s, n) => (
           <div className="slab" key={n}>
             <label className="sr" htmlFor={`sq${n}`}>Up to quantity</label><input id={`sq${n}`} type="number" min="1" inputMode="numeric" placeholder="Up to qty" value={s.upToQty} onChange={(e) => setSlabs(slabs.map((x, k) => (k === n ? { ...x, upToQty: e.target.value } : x)))} />
@@ -300,7 +398,7 @@ function ApproveD({ c, id }: { c: Ctx; id: string }) {
       <button className="btn" onClick={() => { c.dlg(null); void c.run(() => c.store.cancelReminder!(a), 'Reminder discarded. Nothing was sent.'); }}><X size={18} aria-hidden="true" />Discard</button>
       <button className="btn pri" onClick={() => { c.dlg(null); void c.run(() => c.store.approveReminder!(a), `Reminder to ${a.who} approved. It goes out from your Gmail within a few minutes.`); }}><SendIcon size={18} aria-hidden="true" />Approve and send</button></>}>
       <p className="mut">Prepared automatically {a.at}. Nothing is sent until you approve.</p>
-      <p><b>To:</b> {a.to}<br /><b>Subject:</b> {a.subject}</p>
+      <p><b>To:</b> {a.to}{a.cc && <><br /><b>Copy to:</b> {a.cc}</>}<br /><b>Subject:</b> {a.subject}{a.files?.length ? <><br /><b>Attached:</b> {a.files.join(', ')}</> : null}</p>
       <div className="tw" dangerouslySetInnerHTML={{ __html: a.html.replace('<table ', '<table class="mt" ') }} />
     </Dlg>
   );
@@ -322,12 +420,13 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
   const cur = getSettings();
   const [grace, setGrace] = useState(String(cur.reminders.graceDays)), [vsub, setVsub] = useState(cur.reminders.vendorSubject);
   const [amode, setAmode] = useState(cur.reminders.auto.mode), [arep, setArep] = useState(cur.reminders.auto.repeat), [ahour, setAhour] = useState(String(cur.reminders.auto.hour));
-  const [cemail, setCemail] = useState(cur.customer.email), [asub, setAsub] = useState(cur.customer.artworkSubject);
+  const [asub, setAsub] = useState(cur.customer.artworkSubject), [people, setPeople] = useState(() => { const l = cur.customer.senders.filter((x) => !x.startsWith('@')); return l.length ? l : ['']; }), [companies, setCompanies] = useState(cur.customer.senders.filter((x) => x.startsWith('@')));
+  const [prefixes, setPrefixes] = useState(cur.customer.poPrefixes.join(', '));
   const [qsub, setQsub] = useState(cur.email.quoteSubject), [psub, setPsub] = useState(cur.email.poSubject), [gdrafts, setGdrafts] = useState(cur.email.gmailDrafts);
   const mk = (k: 'carton' | 'label') => cur.steps[k].map((n) => ({ orig: n, name: n }));
   const [sc, setSc] = useState(mk('carton')), [sl, setSl] = useState(mk('label'));
   const [err, setErr] = useState('');
-  const titles = { reminders: 'Reminder rules', customer: 'Customer emails', email: 'Vendor emails', steps: 'Production steps' };
+  const titles = { reminders: 'Reminder rules', customer: `Client: ${c.snap.customerName}`, email: 'Vendor emails', steps: 'Production steps' };
   const save = () => {
     const next = { ...cur, reminders: { ...cur.reminders }, customer: { ...cur.customer }, email: { ...cur.email }, steps: { ...cur.steps } };
     const renames: { kind: 'carton' | 'label'; from: string; to: string }[] = [];
@@ -338,9 +437,12 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
       next.reminders = { graceDays: g, vendorSubject: vsub.trim(), auto: { mode: amode, repeat: arep, hour: Number(ahour) } };
     }
     if (section === 'customer') {
-      if (cemail.trim() && !/^\S+@\S+\.\S+$/.test(cemail.trim())) { setErr('Enter a valid email address.'); return; }
       if (!asub.trim()) { setErr('Enter the artwork reminder subject.'); return; }
-      next.customer = { email: cemail.trim(), artworkSubject: asub.trim() };
+      const typed = people.filter((x) => x.trim()), list = typed.map(cleanEmail), pre = prefixes.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase());
+      const badMail = list.indexOf(null), badPre = pre.find((x) => !/^[A-Z]{2,8}$/.test(x));
+      if (badMail >= 0) { setErr(`"${typed[badMail]!.trim()}" is not an email address.`); return; }
+      if (badPre) { setErr(`"${badPre}" is not the start of a PO number. Use 2 to 8 letters.`); return; }
+      next.customer = { ...cur.customer, artworkSubject: asub.trim(), senders: [...new Set([...(list as string[]), ...companies])], poPrefixes: [...new Set(pre)] };
     }
     if (section === 'email') {
       if (!qsub.trim() || !psub.trim()) { setErr('Enter both subjects.'); return; }
@@ -358,6 +460,7 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
     c.dlg(null);
     void c.run(() => c.store.updateSettings!(next, renames), `${titles[section]} saved.`);
   };
+  const domains = [...new Set([...companies, ...people.flatMap((p) => { const e = cleanEmail(p), d = e && companyDomain(e); return d ? [`@${d}`] : []; })])];
   const stepEd = (label: string, list: { orig: string; name: string }[], set: (l: { orig: string; name: string }[]) => void) => (
     <fieldset className="slabs"><legend>{label}</legend>
       {list.map((s, n) => (
@@ -386,8 +489,22 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
           <Select label="Time of day" value={ahour} onChange={setAhour} options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${h % 12 === 0 ? 12 : h % 12}:00 ${h < 12 ? 'am' : 'pm'}` }))} />
           <p className="mut sm">{amode === 'approve' ? 'Late items are grouped into one email per vendor and wait for your approval on Today.' : 'Late items are grouped into one email per vendor and sent from your Gmail without asking.'} A reminder stops as soon as you log a reply or a new date, or the item is delivered.</p></>}</>}
       {section === 'customer' && <>
-        <label htmlFor="ce">Biodeal email address for artwork reminders</label><input id="ce" type="email" value={cemail} onChange={(e) => setCemail(e.target.value)} />
-        <label htmlFor="ca">Subject for artwork reminders</label><input id="ca" type="text" value={asub} onChange={(e) => setAsub(e.target.value)} /></>}
+        <fieldset className="slabs"><legend>{c.snap.customerName} email addresses</legend>
+          {people.map((p, n) => (
+            <div className="slab" key={n}>
+              <label className="sr" htmlFor={`ce${n}`}>Address {n + 1}</label>
+              <input id={`ce${n}`} type="text" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="name@company.com" value={p} onChange={(e) => setPeople(people.map((x, k) => (k === n ? e.target.value : x)))} />
+              <button type="button" className="ib" aria-label={`Remove address ${n + 1}`} onClick={() => setPeople(people.filter((_, k) => k !== n))}><X size={18} aria-hidden="true" /></button>
+            </div>))}
+          <button type="button" className="btn sm" onClick={() => setPeople([...people, ''])}><Plus size={16} aria-hidden="true" />Add an address</button>
+        </fieldset>
+        <p className="mut sm">POs are read from all of these. An answer about a PO goes to the address that sent it. Any other mail goes to the first one.</p>
+        {domains.length > 0 && <><label>Trust everyone at</label>
+          <div className="chips" role="group" aria-label="Trust everyone at">{domains.map((d) => { const on = companies.includes(d); return <button key={d} type="button" className="chip" aria-pressed={on} onClick={() => setCompanies(on ? companies.filter((x) => x !== d) : [...companies, d])}><span className="ck" aria-hidden="true">{on && <Check size={14} />}</span>{d}</button>; })}</div>
+          <p className="mut sm">Useful when POs come from many people there. The PDF still decides what is a PO.</p></>}
+        <label htmlFor="ca">Subject for artwork reminders</label><input id="ca" type="text" value={asub} onChange={(e) => setAsub(e.target.value)} />
+        <label htmlFor="cpp">PO numbers start with</label><input id="cpp" type="text" value={prefixes} onChange={(e) => setPrefixes(e.target.value)} />
+        <p className="mut sm">A PDF from a new address with such a number is held, and the app asks you if it is from {c.snap.customerName}. The app also learns this from the POs you already have.</p></>}
       {section === 'email' && <>
         <label htmlFor="qs">Quote request subject</label><input id="qs" type="text" value={qsub} onChange={(e) => setQsub(e.target.value)} />
         <label htmlFor="ps">Purchase order subject</label><input id="ps" type="text" value={psub} onChange={(e) => setPsub(e.target.value)} />
@@ -403,6 +520,7 @@ function SettingsD({ c, section }: { c: Ctx; section: 'reminders' | 'customer' |
 export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
   if (!d) return null;
   switch (d.t) {
+    case 'rateMail': return <RateMailD c={c} po={d.po} />;
     case 'remind': return <Remind c={c} d={d} />;
     case 'date': return <DateD c={c} d={d} />;
     case 'reply': return <Reply c={c} d={d} />;
@@ -410,6 +528,10 @@ export function Dialogs({ c, d }: { c: Ctx; d: DlgState | null }) {
     case 'award': return <Award c={c} d={d} />;
     case 'send': return <Send c={c} d={d} />;
     case 'deliver': return <Deliver c={c} d={d} />;
+    case 'labelRates': return <LabelRatesD c={c} po={d.po} />;
+    case 'failed': return <FailedD c={c} id={d.id} />;
+    case 'labelOrder': return <LabelOrderD c={c} />;
+    case 'rateCard': return <RateCardD c={c} />;
     case 'vendor': return <VendorD c={c} />;
     case 'approve': return <ApproveD c={c} id={d.id} />;
     case 'cell': return <CellD c={c} id={d.id} col={d.col} />;
