@@ -38,11 +38,13 @@ async function navigate(request) {
 }
 
 async function asset(request) {
+  // During a rollout the server can answer a script or style address with the page itself. Kept, that would break the app for good.
+  const isPage = (r) => (r.headers.get('content-type') || '').includes('text/html');
   const cache = await caches.open(ASSETS);
   const hit = await cache.match(request);
-  if (hit) return hit;
+  if (hit && !isPage(hit)) return hit;
   const res = await fetch(request);
-  if (res.ok) {
+  if (res.ok && !isPage(res)) {
     await cache.put(request, res.clone());
     await trim(cache);
   }
