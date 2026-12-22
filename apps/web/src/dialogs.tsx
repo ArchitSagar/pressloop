@@ -11,7 +11,7 @@ import { cleanEmail, companyDomain, normalizePhone } from '@pressloop/core';
 import { Dlg, Pill, esc, mailHtml, mailTableHtml } from './ui';
 import { REASONS, type Draft, type Kind, type PoMail, type UItem } from './store';
 import { OutboxD, TrackerD } from './outbox';
-import { attachOrder, Blocks, dueText, FailedD, LabelOrderD, LabelRatesD, orderBlocks, PreviewPdf, RateCardD, rateGaps, vendorOrder } from './labels';
+import { attachOrders, Blocks, dueText, FailedD, jobText, REPEAT_LINE, LabelOrderD, LabelRatesD, orderBlocks, PreviewPdf, RateCardD, rateGaps, vendorPos } from './labels';
 
 const cfg = validateConfig(cfgRaw);
 const SIGN = 'Thanks,\nArjun Print and Pack';
@@ -285,31 +285,38 @@ function Award({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'award' }> }) {
   );
 }
 
+const noteList = (t: string) => { const l = t.split('\n').map((x) => x.trim()).filter(Boolean); return l.length ? `Note:\n${l.map((x, n) => `${n + 1}. ${x}`).join('\n')}` : ''; };
+
 function SendMail({ c, k, vname, its, kind, onDraft, email }: { c: Ctx; k: number; vname: string; its: UItem[]; kind: Kind; onDraft(x: Draft): void; email: string; vkey: string }) {
-  const f = useDraft(email, fill(getSettings().email.poSubject, { po: its[0]?.po ?? '', vendor: vname }), `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
-  const cols = ['Item Code', 'RM/PM Material', 'ORDER QTY', 'Rate (₹)', 'Delivery'];
-  const rows = its.map((i) => [i.code, i.desc, i.qty, i.vendorRate != null ? String(i.vendorRate) : '-', kind === 'label' ? dueText(i) : fmt(i.due)]);
+  const f = useDraft(email, fill(getSettings().email.poSubject, { po: its[0]?.po ?? '', vendor: vname }), kind === 'label' ? [`Dear ${vname},`, 'Kindly find the enclosed work order and confirm the dispatch schedule.', jobText(its), noteList(getSettings().labelOrder.mailNotes)].filter(Boolean).join('\n\n') : `Hello ${vname},\n\nPlease find our purchase order. Kindly confirm the delivery date.`);
+  const cols = ['Item Code', 'RM/PM Material', ...(kind === 'label' ? ['Job'] : []), 'ORDER QTY', 'Rate (₹)', 'Delivery'];
+  const rows = its.map((i) => [i.code, i.desc, ...(kind === 'label' ? [i.rep ? 'Repeat' : 'New'] : []), i.qty, i.vendorRate != null ? String(i.vendorRate) : '-', kind === 'label' ? dueText(i) : fmt(i.due)]);
   const outro = `Please confirm the delivery dates.\n\n${SIGN}`;
   onDraft({ vendorKey: its[0]?.vendor ?? '', to: f.t, subject: f.s, html: mailHtml(f.i, cols, rows, outro) });
   void c;
   return <MailBlock k={k} head={<b>{vname} · {its.length} items</b>} to={f.t} setTo={f.setT} subj={f.s} setSubj={f.setS} intro={f.i} setIntro={f.setI} cols={cols} rows={rows} outro={outro} />;
 }
 
-function Send({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'send' }> }) {
+/** The text and the PDFs depend on which labels are repeats. When that changes behind the open dialog, it starts again. */
+function Send(p: { c: Ctx; d: Extract<DlgState, { t: 'send' }> }) {
+  return <SendForm key={p.c.snap.items.filter((i) => i.po === p.d.po && i.kind === 'label').map((i) => `${i.id}${i.rep ? 'r' : 'n'}`).join()} {...p} />;
+}
+
+function SendForm({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'send' }> }) {
   const its = c.snap.items.filter((i) => i.po === d.po && i.kind === d.kind && !i.delivered && i.stage === 'awarded');
   const keys = [...new Set(its.map((i) => i.vendor).filter(Boolean))] as string[];
   const drafts: Record<string, Draft> = {};
   const label = d.kind === 'label';
   const vendorOf = (k: string) => c.snap.vendors.find((v) => v.key === k);
   const mine = (k: string) => its.filter((i) => i.vendor === k);
-  const [notice, setNotice] = useState(label && its.length > 0 && its.every((i) => i.rep) ? 'ALL REPEAT JOBS//MAKE SURE TO MATCH PREVIOUS SUPPLY' : '');
+  const [notice, setNotice] = useState(label && its.some((i) => i.rep) ? REPEAT_LINE : '');
   const blocks = label ? [...new Set(keys.flatMap((k) => orderBlocks(c, mine(k), vendorOf(k))))] : [];
   const past = label ? its.filter((i) => !i.est && i.due < c.snap.today) : [];
   const send = () => {
     if (keys.some((k) => !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(drafts[k]!.to.trim()))) { c.toast('Enter one full email address for the vendor first.'); return; }
     c.dlg(null);
     void c.run(async () => {
-      const list = await Promise.all(keys.map(async (k) => (label ? { ...drafts[k]!, attachment: await attachOrder(vendorOrder(c, d.po, mine(k), vendorOf(k)!, notice), `Labels-Purchase order - ${d.po}.pdf`) } : drafts[k]!)));
+      const list = await Promise.all(keys.map(async (k) => (label ? { ...drafts[k]!, attachments: await attachOrders(vendorPos(c, d.po, mine(k), vendorOf(k)!, notice, its.some((i) => i.rep))) } : drafts[k]!)));
       await c.store.sendPo(d.po, d.kind, its.map((i) => i.id), list);
     }, 'PO queued. The vendor clock starts today.');
   };
@@ -317,8 +324,9 @@ function Send({ c, d }: { c: Ctx; d: Extract<DlgState, { t: 'send' }> }) {
     <Dlg title={d.kind === 'box' ? 'Review PO emails' : 'Review PO email to the label vendor'} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!keys.length || blocks.length > 0} onClick={send}><SendIcon size={18} aria-hidden="true" />{`Send ${keys.length} email${keys.length > 1 ? 's' : ''}${c.store.mode === 'demo' ? ' (demo)' : ''}`}</button></>}>
       <Blocks list={blocks} />
       {past.length > 0 && <div className="note"><b>{past.length} delivery date{past.length === 1 ? ' is' : 's are'} already past:</b> {past.map((i) => `${i.code} (${fmt(i.due)})`).join(', ')}. Change them on the PO page if the vendor should get a new date.</div>}
-      {label && <><label htmlFor="pono">Highlighted line on the PDF (optional)</label><input id="pono" type="text" value={notice} onChange={(e) => setNotice(e.target.value)} />
-        {blocks.length === 0 && keys.map((k) => <PreviewPdf key={k} c={c} order={() => vendorOrder(c, d.po, mine(k), vendorOf(k)!, notice)} />)}</>}
+      {label && its.some((i) => !i.rep) && <div className="note"><b>{its.filter((i) => !i.rep).length} of {its.length} labels {its.filter((i) => !i.rep).length === 1 ? 'is' : 'are'} new.</b> Check that the vendor has the CDR files. {its.some((i) => i.rep) ? 'The vendor gets two PDFs in one email, one for the new labels and one for the repeats. ' : ''}If a label was printed before, change it to repeat under Change label details.</div>}
+      {label && <><label htmlFor="pono">Highlighted line on the {its.some((i) => i.rep) && its.some((i) => !i.rep) ? 'repeat ' : ''}PDF (optional)</label><input id="pono" type="text" value={notice} onChange={(e) => setNotice(e.target.value)} />
+        {blocks.length === 0 && keys.flatMap((k) => vendorPos(c, d.po, mine(k), vendorOf(k)!, notice, its.some((i) => i.rep)).map((p, _, all) => <PreviewPdf key={k + p.label} c={c} order={p.order} what={all.length > 1 ? `${p.label.toLowerCase()} labels ` : undefined} />))}</>}
       {keys.map((k, n) => <SendMail key={k} c={c} k={n} vkey={k} vname={c.m.vname(k)} its={mine(k)} kind={d.kind} email={c.snap.vendors.find((v) => v.key === k)?.email ?? ''} onDraft={(x) => { drafts[k] = x; }} />)}
       <p className="mut">{c.store.mode === 'demo' ? 'Demo: nothing is actually sent.' : 'The vendor gets the PO from your Gmail within a few minutes.'}</p>
     </Dlg>

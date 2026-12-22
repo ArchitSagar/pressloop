@@ -21,6 +21,14 @@ Status: built 22 Dec 2026. Owner decision: labels go first, cartons are on hold.
 Rates are confidential and live only in the database (`rate_cards`, insert only, owner only). They are never in this repository.
 `vendorOrder` in `apps/web/src/labels.tsx` builds the PDF from the vendor's rate only.
 
+## New and repeat labels
+A label is a repeat when it was ordered through the app before. Older labels are set to repeat by hand, in the PO review or under Change label details. After the first order the app knows them.
+- All repeat: the PDF carries the "ALL REPEAT JOBS" line and the email says the vendor already has the artwork.
+- All new: no line. The email says the CDR files were sent and asks for approval before printing. The send dialog reminds the owner to check that the vendor has the files.
+- Mixed: two PDFs in one email, one with only the new labels and one with only the repeats (`vendorPos`). Both keep the PO number and have their own totals. Only the repeat one carries the line. File names end in New or Repeat.
+
+The HSN code is kept per label (`items.label_hsn`, migration 14). Empty means the code in Settings. Notes for every label PO email are in Settings, Label orders.
+
 ## Which mails are POs
 The customer writes from several addresses and also sends other mail. The PDF decides, the sender and the subject are only hints.
 - One list: Settings, Client. It is used for reading POs and for writing to the customer. `@company.com` trusts a whole company; public mail services are refused. The bridge reads the list on every run, so no script change is needed. The old Script Property `CUSTOMER_EMAILS` is copied into it once and then ignored.
@@ -39,7 +47,7 @@ An email that went out but could not be recorded is remembered in Script Propert
 The app blocks sending until the bridge heartbeat reports `attachments: true`, so an old bridge cannot send an order without its PDF.
 
 ## Rollout order
-1. Apply migration 13. The web app reads the new columns and does not load without them.
+1. Apply migrations 13 and 14. The web app reads the new columns and does not load without them.
 2. Push the web app.
 3. Paste `Code.gs`, `Drafts.gs` and `AutoReminders.gs` into Apps Script.
 4. In Settings, add the rate card, your company details and the delivery details. Add the vendor's address and GSTIN. Under Client, add the addresses that send POs.

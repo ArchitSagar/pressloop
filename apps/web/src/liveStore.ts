@@ -49,13 +49,12 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
   const queueMany = async (kind: string, ds: Draft[], approve: boolean, asGmailDraft = false, meta: Row = {}) => {
     if (!ds.length) return [] as string[];
     // Files go up first: an unused file is harmless, an email pointing at a missing file is not.
-    const paths = await Promise.all(ds.map(async (d) => {
-      if (!d.attachment) return [] as string[];
-      const path = `${tenantId}/outgoing/${crypto.randomUUID()}/${d.attachment.name.replace(/[^A-Za-z0-9 ._-]+/g, '-')}`;
-      const { error } = await db.storage.from('pressloop').upload(path, new Blob([new Uint8Array(d.attachment.bytes)], { type: 'application/pdf' }), { contentType: 'application/pdf' });
+    const paths = await Promise.all(ds.map((d) => Promise.all((d.attachments ?? []).map(async (a) => {
+      const path = `${tenantId}/outgoing/${crypto.randomUUID()}/${a.name.replace(/[^A-Za-z0-9 ._-]+/g, '-')}`;
+      const { error } = await db.storage.from('pressloop').upload(path, new Blob([new Uint8Array(a.bytes)], { type: 'application/pdf' }), { contentType: 'application/pdf' });
       fail(error);
-      return [path];
-    }));
+      return path;
+    }))));
     const { data, error } = await db.from('email_outbox')
       .insert(ds.map((d, n) => ({ tenant_id: tenantId, kind, to_email: d.to, subject: d.subject, body_html: d.html, meta, attachment_paths: paths[n], cc_emails: d.cc || null, reply_to_message_id: d.replyTo || null,
         ...(asGmailDraft ? { status: 'draft_requested', delivery_mode: 'gmail_draft' } : { status: 'draft' }) }))).select('id');
@@ -75,10 +74,10 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     await db.from('delivery_changes').insert({ tenant_id: tenantId, po_item_id: itemId, old_date: data?.expected_delivery ?? null, new_date: date, reason: reason || null });
   };
 
-  /** Remembers the paper on the item itself, so the next order of the same code is priced without asking. */
-  const savePapers = async (list: { itemId: string; paper: string }[]) => {
-    for (const paper of new Set(list.map((x) => x.paper))) {
-      const { error } = await db.from('items').update({ label_paper: paper }).in('id', list.filter((x) => x.paper === paper).map((x) => x.itemId));
+  /** Remembers the paper or the HSN code on the item itself, so the next order of the same code does not ask again. */
+  const saveOnItems = async (col: 'label_paper' | 'label_hsn', list: { itemId: string; value: string | null }[]) => {
+    for (const value of new Set(list.map((x) => x.value))) {
+      const { error } = await db.from('items').update({ [col]: value }).in('id', list.filter((x) => x.value === value).map((x) => x.itemId));
       fail(error);
     }
   };
@@ -133,7 +132,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
     async load(): Promise<Snapshot> {
       const qPo = db
         .from('po_items')
-        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,sheet_extra,card_rate,ordered_qty,original_delivery,items(code,description,type,artwork_status,usual_vendor_id,label_paper),purchase_orders(id,po_number,po_date,source_message_id),quotes(vendor_id,rate,superseded_at)')
+        .select('id,sr_no,qty,po_rate,expected_delivery,is_repeat,assigned_vendor_id,vendor_rate,stage,dispatched_on,remarks,sheet_extra,card_rate,ordered_qty,original_delivery,items(code,description,type,artwork_status,usual_vendor_id,label_paper,label_hsn),purchase_orders(id,po_number,po_date,source_message_id),quotes(vendor_id,rate,superseded_at)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(2000);
@@ -173,7 +172,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
           usual: r.items.usual_vendor_id ? (byId.get(r.items.usual_vendor_id) ?? null) : null,
           vendorRate: r.vendor_rate == null ? null : Number(r.vendor_rate), stage: r.stage === 'cancelled' ? 'dispatched' : r.stage,
           due: r.expected_delivery ?? add(pd, 10), est: !r.expected_delivery, hold: /HOLD/i.test(r.remarks ?? '') || (labelsOnly && r.items.type === 'carton'),
-          paper: r.items.label_paper ?? null, cardRate: r.card_rate == null ? null : Number(r.card_rate), orderedQty: r.ordered_qty == null ? null : Number(r.ordered_qty), firstDue: r.original_delivery ?? null,
+          paper: r.items.label_paper ?? null, hsn: r.items.label_hsn ?? null, cardRate: r.card_rate == null ? null : Number(r.card_rate), orderedQty: r.ordered_qty == null ? null : Number(r.ordered_qty), firstDue: r.original_delivery ?? null,
           delivered: r.stage === 'dispatched' || r.stage === 'cancelled', deliveredOn: r.dispatched_on ?? undefined, rem: r.remarks ?? '', extra: (r.sheet_extra ?? {}) as Record<string, string>,
           quotes: (r.quotes ?? []).filter((q: Row) => !q.superseded_at).map((q: Row) => ({ vendor: byId.get(q.vendor_id) ?? '?', rate: Number(q.rate) })),
         } as UItem;
@@ -276,7 +275,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         else throw new Error(`PO ${po.poNumber} already exists.`);
       } else fail(made.error);
       const codes = rows.map((r) => r.code);
-      const { data: have, error: he } = await db.from('items').select('id,code,usual_vendor_id').eq('customer_id', customerId).in('code', codes);
+      const { data: have, error: he } = await db.from('items').select('id,code,usual_vendor_id,description').eq('customer_id', customerId).in('code', codes);
       fail(he);
       const byCode = new Map((have ?? []).map((x: Row) => [x.code as string, x]));
       // One code can stand on two rows of a PO, but it is one item.
@@ -286,6 +285,9 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
         fail(error);
         (ins ?? []).forEach((x: Row) => byCode.set(x.code, x));
       }
+      // An item added ahead of its first PO has only its code as description. The size is read from the description, so take it from the PO.
+      const bare = (have ?? []).filter((x: Row) => x.description === x.code);
+      (await Promise.all(bare.map((x: Row) => db.from('items').update({ description: rows.find((r) => r.code === x.code)!.desc }).eq('id', x.id)))).forEach((u) => fail(u.error));
       const missing = rows.filter((r) => r.artworkMissing && byCode.get(r.code) && (have ?? []).some((h: Row) => h.code === r.code)).map((r) => byCode.get(r.code)!.id);
       if (missing.length) await db.from('items').update({ artwork_status: 'missing' }).in('id', missing);
       const vsAll0 = await vendorRows();
@@ -295,7 +297,7 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const { data: rc, error: rce } = await db.from('rate_cards').select('id').limit(1);
       fail(rce);
       const hasCard = !!rc?.length;
-      await savePapers(rows.filter((r) => r.kind === 'label' && r.paper).map((r) => ({ itemId: byCode.get(r.code)!.id as string, paper: r.paper! })));
+      await saveOnItems('label_paper', rows.filter((r) => r.kind === 'label' && r.paper).map((r) => ({ itemId: byCode.get(r.code)!.id as string, value: r.paper! })));
       const { error } = await db.from('po_items').insert(rows.map((r) => {
         const it = byCode.get(r.code)!;
         const assigned = usable(it.usual_vendor_id) ?? (r.kind === 'label' ? labelVendor : null);
@@ -428,11 +430,13 @@ export async function createLiveStore(db: SupabaseClient): Promise<Store> {
       const { data, error } = await db.from('po_items').select('id,item_id').in('id', rates.map((r) => r.itemId));
       fail(error);
       const itemOf = new Map((data ?? []).map((r: Row) => [r.id as string, r.item_id as string]));
-      await savePapers(rates.filter((r) => r.paper && itemOf.has(r.itemId)).map((r) => ({ itemId: itemOf.get(r.itemId)!, paper: r.paper! })));
       // Only before the order is sent: after that the rate is what was agreed.
-      const done = await Promise.all(rates.map((r) => db.from('po_items').update({ vendor_rate: r.vendorRate, card_rate: r.cardRate }).eq('id', r.itemId).eq('stage', 'awarded').select('id')));
+      const done = await Promise.all(rates.map((r) => db.from('po_items').update({ vendor_rate: r.vendorRate, card_rate: r.cardRate, is_repeat: r.rep }).eq('id', r.itemId).eq('stage', 'awarded').select('id')));
       done.forEach((d) => fail(d.error));
-      if (done.some((d) => !d.data?.length)) throw new Error('Some labels were already sent to the vendor, so their rate was not changed.');
+      const saved = rates.filter((r, n) => done[n]!.data?.length && itemOf.has(r.itemId));
+      await saveOnItems('label_paper', saved.filter((r) => r.paper).map((r) => ({ itemId: itemOf.get(r.itemId)!, value: r.paper })));
+      await saveOnItems('label_hsn', saved.filter((r) => r.hsn !== undefined).map((r) => ({ itemId: itemOf.get(r.itemId)!, value: r.hsn! })));
+      if (done.some((d) => !d.data?.length)) throw new Error('Some labels were already sent to the vendor, so they were not changed.');
       await audit('rates.set', 'po_items', null, { items: rates.length });
     },
     async resendFailed(id, to) {

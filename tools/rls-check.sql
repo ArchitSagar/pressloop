@@ -1,5 +1,5 @@
 -- RLS and rule check for migrations 09 (push), 10 (Gmail drafts), 11 (vendor step links) 12 (vendor lookup stepper)
--- and 13 (label rates).
+-- 13 (label rates) and 14 (HSN code per label).
 -- Run against the live TEST project with the SQL editor or psql as the postgres role:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tools/rls-check.sql
 -- Everything runs inside one transaction that is rolled back at the end, so no row remains.
@@ -317,6 +317,8 @@ insert into email_outbox (id, tenant_id, kind, to_email, subject, body_html, sta
 select pg_temp.eq('users have no right to remove rate cards', (select has_table_privilege('authenticated', 'rate_cards', 'delete')::text), 'false');
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'a2000000-0000-0000-0000-000000000002', true), set_config('request.jwt.claims', '{"sub":"a2000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+select pg_temp.rows('a label keeps its own HSN code', $$update items set label_hsn = '48192020' where code = 'LAB1'$$, 1);
+select pg_temp.denied('an HSN code holds digits only', $$update items set label_hsn = '48x' where code = 'LAB1'$$);
 select pg_temp.denied('staff cannot make the settings', $$insert into tenant_settings (tenant_id, settings) values ('a0000000-0000-0000-0000-00000000000a', '{}') on conflict (tenant_id) do update set settings = excluded.settings$$);
 select pg_temp.rows('staff cannot change who is trusted', $$update tenant_settings set settings = settings$$, 0);
 select pg_temp.denied('staff cannot save a rate card', $$insert into rate_cards (tenant_id, card) values ('a0000000-0000-0000-0000-00000000000a', '{"rows":[]}')$$);

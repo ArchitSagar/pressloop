@@ -834,6 +834,8 @@ dialog.gsd{width:min(640px,calc(100vw - 24px));margin:8vh auto auto;padding:0;ov
 .lrates{margin-top:18px}.lrates .note{margin:8px 0}
 .lrates td .pill,.resp td .pill{white-space:normal}
 dialog [aria-live]>.note{margin-top:12px}
+dialog:has(.ldet){width:min(860px,calc(100vw - 24px))}
+.ldet input{min-width:112px}
 .note ul{margin:6px 0 0;padding-left:18px;list-style:disc}
 textarea.short{height:84px;min-height:64px;font:inherit}
 input[type=file]:focus-visible{outline:none}label:has(+input[type=file]:focus-visible){outline:2px solid var(--focus);outline-offset:2px}

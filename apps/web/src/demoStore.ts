@@ -125,7 +125,7 @@ export function createDemoStore(): Store {
       ids.forEach((id) => (find(id).stage = 'in_production'));
     },
     async saveRateCard(card) { rateCard = card; },
-    async setLabelRates(rates) { for (const r of rates) Object.assign(find(r.itemId), { paper: r.paper, vendorRate: r.vendorRate, cardRate: r.cardRate }); },
+    async setLabelRates(rates) { for (const r of rates) Object.assign(find(r.itemId), { paper: r.paper, vendorRate: r.vendorRate, cardRate: r.cardRate, rep: r.rep, ...(r.hsn !== undefined ? { hsn: r.hsn } : {}) }); },
     async resendFailed() { /* demo: nothing fails */ },
     async dismissFailed() { /* demo: nothing fails */ },
     async setStep(id, step, done) {

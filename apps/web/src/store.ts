@@ -29,6 +29,8 @@ export interface UItem {
   steps?: Record<string, string>;
   /** label paper, once known */
   paper?: string | null;
+  /** HSN code kept for this label, null for the one in Settings */
+  hsn?: string | null;
   /** what the customer's rate card says for this label */
   cardRate?: number | null;
   /** quantity and date as first ordered: qty goes down with part deliveries and due can be moved. Null when not known. */
@@ -52,9 +54,9 @@ export interface Slip { po: string; code: string; from: string; to: string; reas
 /** The customer mail a PO came in, so a message about that PO can answer it. */
 export interface PoMail { messageId: string; from: string; cc: string; subject: string }
 export interface InboxMail { messageId: string; cc: string; /** Gmail found the sender to be fake */ fake: boolean; id: string; kind: string; from: string; subject: string; body: string; paths: string[]; receivedAt: string }
-export interface Draft { vendorKey: string; to: string; cc?: string; /** the Gmail message this answers */ replyTo?: string; subject: string; html: string; attachment?: { name: string; bytes: Uint8Array } }
+export interface Draft { vendorKey: string; to: string; cc?: string; /** the Gmail message this answers */ replyTo?: string; subject: string; html: string; attachments?: { name: string; bytes: Uint8Array }[] }
 
-export interface LabelRate { itemId: string; paper: string | null; vendorRate: number | null; cardRate: number | null }
+export interface LabelRate { rep: boolean; /** only when it was changed, null to go back to the one in Settings */ hsn?: string | null; itemId: string; paper: string | null; vendorRate: number | null; cardRate: number | null }
 export interface FailedMail { cc?: string; id: string; to: string; subject: string; html: string; files: string[]; error: string; at: string }
 
 /** One email kept as a real Gmail draft, as the screens see it. */

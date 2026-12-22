@@ -19,7 +19,7 @@ const cfg = validateConfig(cfgRaw);
 const BTN_ICON: Record<string, ReactNode> = {
   'Open Inbox': <FileSearch size={18} />, 'Draft Gmail reminder': <BellRing size={18} />, 'Open PO': <ArrowRight size={18} />,
   'Send quote requests': <SendI size={18} />, 'Check vendor replies': <Mail size={18} />, 'Review rates and choose vendors': <AwardI size={18} />, 'Choose vendors': <AwardI size={18} />, 'Choose vendors now': <AwardI size={18} />, 'Review and approve': <Check size={18} />,
-  'Check and send again': <SendI size={18} />, 'Set label rates': <PenLine size={18} />, 'Change label rates': <PenLine size={18} />,
+  'Check and send again': <SendI size={18} />, 'Set label rates': <PenLine size={18} />, 'Change label details': <PenLine size={18} />,
   'Mark artwork received': <Check size={18} />, 'Record delivery': <Truck size={18} />, 'Add a vendor': <Plus size={18} />, 'Demo: simulate vendor replies': <Mail size={18} />,
 };
 const iconFor = (t: string): ReactNode => BTN_ICON[t] ?? (t.startsWith('Send PO') ? <SendI size={18} /> : null);
@@ -304,7 +304,7 @@ function JobButtons({ c, j }: { c: Ctx; j: Job }) {
   if (j.act === 'art') out.push(B('Mark artwork received', () => void c.run(() => c.store.markArtwork(j.open.filter((i) => i.artworkMissing).map((i) => i.id)), 'Artwork marked received.'), true));
   if (j.act === 'rates') out.push(B('Set label rates', () => c.dlg({ t: 'labelRates', po: j.po }), true));
   if (j.act === 'sendpo') out.push(B(j.kind === 'box' ? 'Send PO to vendors' : 'Send PO to ' + (c.m.vname(j.open[0]?.vendor ?? null) || 'vendor'), () => c.dlg({ t: 'send', po: j.po, kind: j.kind }), true));
-  if (j.act === 'sendpo' && j.kind === 'label') out.push(B('Change label rates', () => c.dlg({ t: 'labelRates', po: j.po })));
+  if (j.act === 'sendpo' && j.kind === 'label') out.push(B('Change label details', () => c.dlg({ t: 'labelRates', po: j.po })));
   if (j.kind === 'label' && j.who !== 'done' && rateGaps(j.items).length) out.push(B('Write to Biodeal about rates', () => c.dlg({ t: 'rateMail', po: j.po })));
   if (j.who === 'biodeal') out.push(B('Draft Gmail reminder', () => c.dlg({ t: 'remind', who: 'biodeal' })));
   if (j.who === 'vendor' && j.phase === 'running' && j.late > 0 && j.open[0]?.vendor) out.push(B('Draft Gmail reminder', () => c.dlg({ t: 'remind', who: j.open[0]!.vendor!, po: j.po }), true));
@@ -351,7 +351,7 @@ export function PoPage({ c }: { c: Ctx }) {
 function PoReview({ c, bytes, label, onDone, parsed, messageId }: { c: Ctx; bytes: Uint8Array; label: string; onDone: () => Promise<void> | void; parsed?: ParsedPo; messageId?: string }) {
   const [po, setPo] = useState<ParsedPo | null>(parsed ?? null);
   const [err, setErr] = useState('');
-  const [picked, setPicked] = useState<Record<number, string>>({});
+  const [picked, setPicked] = useState<Record<number, string>>({}), [reps, setReps] = useState<Record<string, boolean>>({});
   const url = useMemo(() => URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })), [bytes]);
   useEffect(() => { if (!parsed) parsePoPdf(cfg.customer.parser, bytes).then(setPo).catch((e) => setErr(String(e.message ?? e))); return () => URL.revokeObjectURL(url); }, [bytes, url, parsed]);
   if (err) return <section className="card"><div className="note"><b>Could not read this PDF.</b> {err} <a className="plink" href={url} target="_blank" rel="noreferrer">Open the PDF</a></div></section>;
@@ -359,7 +359,8 @@ function PoReview({ c, bytes, label, onDone, parsed, messageId }: { c: Ctx; byte
   const usual = c.snap.usualByCode;
   const rows: ImportRow[] = po.items.map((i) => {
     const kind = classifyItem(i.code, cfg) === 'label' ? 'label' : 'box';
-    const rep = isRepeat(i.code, usual);
+    // A label the vendor printed before this app was used is marked as repeat by hand.
+    const rep = (kind === 'label' ? reps[i.code] : undefined) ?? isRepeat(i.code, usual);
     return { code: i.code, desc: i.description, qty: i.qty, poRate: i.poRate, expected: i.deliveryDate, kind, sr: i.srNo, rep, artworkMissing: !rep && kind === 'box' };
   });
   const prices = reviewPrices(c, rows.filter((r) => r.kind === 'label'), picked);
@@ -378,7 +379,7 @@ function PoReview({ c, bytes, label, onDone, parsed, messageId }: { c: Ctx; byte
         <div style={{ overflow: 'auto', maxHeight: '60vh' }} tabIndex={0} role="region" aria-label="Items in this PO"><table className="resp"><thead><tr><th>Item</th><th className="num">Qty</th><th>Goes to</th></tr></thead><tbody>
           {rows.map((r) => <tr key={r.sr}><td><b>{r.code}</b> <span className={`pill ${r.rep ? 'p-rep' : 'p-new'}`}>{r.rep ? 'Repeat' : 'New'}</span><small>{r.desc}</small></td><td className="num" data-l="Qty">{r.qty.toLocaleString('en-IN')}</td><td data-l="Goes to">{goes(r)}</td></tr>)}
         </tbody></table></div></div>
-      {lab.length > 0 && <LabelReview c={c} rows={lab} prices={prices} setPicked={setPicked} />}
+      {lab.length > 0 && <LabelReview c={c} rows={lab} prices={prices} setPicked={setPicked} setReps={setReps} />}
       <div className="row" style={{ marginTop: 14 }}><button className="btn pri" disabled={exists || !rows.length || !po.poNumber} onClick={() => void c.run(async () => { await c.store.importPo(po, priced, messageId); await onDone(); c.go('po', po.poNumber); }, `PO ${po.poNumber} created: ${box.length} cartons and ${lab.length} labels.`)}><FilePlus2 size={18} aria-hidden="true" />Create PO and split into cartons and labels</button></div>
     </section>
   );

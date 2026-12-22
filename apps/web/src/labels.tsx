@@ -39,7 +39,20 @@ function PaperPick({ card, value, onChange, label }: { card: RateCard | null; va
   return <Select label={label} value={value} onChange={onChange} options={[{ value: '', label: 'Paper not set' }, ...(card ? cardPapers(card) : []).map((p) => ({ value: p, label: p }))]} />;
 }
 
-interface ReviewRow { sr: number; code: string; desc: string; qty: number; poRate: number }
+export function JobPick({ code, rep, onChange }: { code: string; rep: boolean; onChange: (rep: boolean) => void }) {
+  return <Select label={`New or repeat for ${code}`} value={rep ? 'rep' : 'new'} onChange={(v) => onChange(v === 'rep')} options={[{ value: 'new', label: 'New' }, { value: 'rep', label: 'Repeat' }]} />;
+}
+
+/** How the vendor is told what kind of job this is. Repeat: they have the artwork. New: they send a proof first. */
+export function jobText(its: { rep: boolean }[]): string {
+  const n = its.filter((i) => i.rep).length;
+  if (n && n === its.length) return 'These are all repeat jobs. You already have the artwork, so please match the previous supply. No approval is needed.';
+  if (n) return 'There are two purchase orders in this email, one for the new items and one for the repeat items. Please send for approval only the new items. If you do not have their CDR files, please ask. For the repeat items you already have the artwork, so please match the previous supply.';
+  return 'These are new items. The CDR files have already been sent. If you do not have them, please ask. Please send the items for approval before printing.';
+}
+export const REPEAT_LINE = 'ALL REPEAT JOBS//MAKE SURE TO MATCH PREVIOUS SUPPLY';
+
+interface ReviewRow { rep: boolean; sr: number; code: string; desc: string; qty: number; poRate: number }
 export type ReviewPrices = Record<number, LabelPrice>;
 
 /** Prices for the labels of a PO that is not created yet, with the papers picked on screen on top of the remembered ones. */
@@ -49,7 +62,7 @@ export function reviewPrices(c: Ctx, rows: ReviewRow[], picked: Record<number, s
 }
 
 /** The label half of the PO check: paper, both card rates and the rate the customer wrote. */
-export function LabelReview({ c, rows, prices, setPicked }: { c: Ctx; rows: ReviewRow[]; prices: ReviewPrices; setPicked: (f: (p: Record<number, string>) => Record<number, string>) => void }) {
+export function LabelReview({ c, rows, prices, setPicked, setReps }: { setReps: (f: (p: Record<string, boolean>) => Record<string, boolean>) => void; c: Ctx; rows: ReviewRow[]; prices: ReviewPrices; setPicked: (f: (p: Record<number, string>) => Record<number, string>) => void }) {
   const card = c.snap.rateCard;
   const open = rows.filter((r) => prices[r.sr]!.flag === 'no-paper');
   const off = rows.filter((r) => { const p = prices[r.sr]!; return p.customer != null && checkRate(r.poRate, p.customer, r.qty).state !== 'ok'; });
@@ -57,15 +70,17 @@ export function LabelReview({ c, rows, prices, setPicked }: { c: Ctx; rows: Revi
   return (
     <section aria-label="Label rates" className="lrates">
       <h3>Label rates</h3>
+      <div className="note"><p><b>{rows.every((r) => r.rep) ? 'All labels are repeat jobs.' : rows.every((r) => !r.rep) ? 'All labels are new.' : `${rows.filter((r) => r.rep).length} labels are repeat and ${rows.filter((r) => !r.rep).length} are new.`}</b> For a repeat the vendor is told that they already have the artwork. The app only knows labels ordered through it, so set older ones here. After the first order it remembers.</p>
+        <div className="row">{[true, false].map((v) => <button key={String(v)} type="button" className="btn sm" disabled={rows.every((r) => r.rep === v)} onClick={() => setReps((x) => ({ ...x, ...Object.fromEntries(rows.map((r) => [r.code, v])) }))}><Check size={16} aria-hidden="true" />{v ? 'All repeat' : 'All new'}</button>)}</div></div>
       {!card && <div className="note"><b>No rate card is loaded.</b> Add it in <button className="link" onClick={() => c.go('settings')}>Settings, Label rates</button>, then the rates below fill in by themselves.</div>}
       {card && open.length > 0 && (
         <div className="note"><p><b>{open.length} label{open.length === 1 ? ' does' : 's do'} not say which paper to use.</b> Set all of them, or pick one by one below. The app remembers it for repeat orders.</p>
           <div className="row">{cardPapers(card).map((p) => <button key={p} type="button" className="btn sm" onClick={() => setPicked((x) => ({ ...x, ...Object.fromEntries(open.map((r) => [r.sr, p])) }))}><Check size={16} aria-hidden="true" />All {p}</button>)}</div></div>)}
       {off.length > 0 && <div className="note"><b>{off.length} rate{off.length === 1 ? '' : 's'} on this PO differ{off.length === 1 ? 's' : ''} from the {c.snap.customerName} card</b>, {signed(diff)} in total before tax. Settle this with them.</div>}
-      <table className="resp"><thead><tr><th>Label</th><th className="num">Qty</th><th>Paper</th><th className="num">PO rate</th><th className="num">Card rate</th><th className="num">Vendor rate</th><th>Check</th></tr></thead><tbody>
+      <table className="resp"><thead><tr><th>Label</th><th>Job</th><th className="num">Qty</th><th>Paper</th><th className="num">PO rate</th><th className="num">Card rate</th><th className="num">Vendor rate</th><th>Check</th></tr></thead><tbody>
         {rows.map((r) => { const p = prices[r.sr]!; return (
           <tr key={r.sr}>
-            <td><b>{r.code}</b><small>{r.desc}</small></td><td className="num" data-l="Qty">{r.qty.toLocaleString('en-IN')}</td>
+            <td><b>{r.code}</b><small>{r.desc}</small></td><td data-l="Job"><JobPick code={r.code} rep={r.rep} onChange={(v) => setReps((x) => ({ ...x, [r.code]: v }))} /></td><td className="num" data-l="Qty">{r.qty.toLocaleString('en-IN')}</td>
             <td data-l="Paper"><PaperPick card={card} label={`Paper for ${r.code}`} value={p.paper ?? ''} onChange={(v) => setPicked((x) => ({ ...x, [r.sr]: v }))} /></td>
             <td className="num" data-l="PO rate">{rs(r.poRate)}</td><td className="num" data-l="Card rate">{rs(p.customer)}</td><td className="num" data-l="Vendor rate">{rs(p.vendor)}</td>
             <td data-l="Check"><PoRateCheck qty={r.qty} poRate={r.poRate} cardRate={p.customer} vendorRate={p.vendor} flag={p.flag ? flagText(p) : undefined} /></td>
@@ -75,35 +90,40 @@ export function LabelReview({ c, rows, prices, setPicked }: { c: Ctx; rows: Revi
   );
 }
 
-/** Paper and rate of every label not sent yet. A size that is not on the card gets its rate typed in. */
+/** Paper, rate, HSN code and new or repeat of every label not sent yet. A size that is not on the card gets its rate typed in. */
 export function LabelRatesD({ c, po }: { c: Ctx; po: string }) {
   const its = c.snap.items.filter((i) => i.po === po && i.kind === 'label' && !i.delivered && i.stage === 'awarded');
   const known = papersByCode(c.snap.items);
   const [paper, setPaper] = useState<Record<string, string>>(Object.fromEntries(its.map((i) => [i.id, i.paper ?? known[i.code] ?? ''])));
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [start] = useState(paper);
+  const [reps, setReps] = useState<Record<string, boolean>>(Object.fromEntries(its.map((i) => [i.code, i.rep])));
+  // By code, not by row: one label can stand on two rows of a PO.
+  const [hsns, setHsns] = useState<Record<string, string>>(Object.fromEntries(its.map((i) => [i.code, i.hsn ?? ''])));
+  const hsnOf = (i: UItem) => { const v = (hsns[i.code] ?? '').trim() || null; return v === (i.hsn ?? null) ? undefined : v; };
   const rows = its.map((i) => {
     const p = priceLabel(c.snap.rateCard, { desc: i.desc, qty: i.qty, paper: paper[i.id] || null });
     // A rate already agreed stays, unless the paper is changed here.
     const agreed = i.vendorRate != null && i.vendorRate !== p.vendor && paper[i.id] === start[i.id] ? String(i.vendorRate) : '';
     const manual = typed[i.id] ?? agreed;
     const own = manual.trim() === '' ? null : Number(manual);
-    return { i, p, manual, bad: own !== null && !(own > 0), rate: own ?? p.vendor };
+    return { i, p, manual, bad: own !== null && !(own > 0), badHsn: !/^(\d{4,8})?$/.test((hsns[i.code] ?? '').trim()), rate: own ?? p.vendor, rep: reps[i.code] ?? i.rep, hsn: hsnOf(i) };
   });
-  const ready = rows.filter((r) => r.rate != null && !r.bad && (r.rate !== r.i.vendorRate || r.p.paper !== (r.i.paper ?? null) || r.p.customer !== (r.i.cardRate ?? null)));
+  const ready = rows.filter((r) => !r.bad && !r.badHsn && (r.rate != null || r.i.vendorRate == null) && (r.rep !== r.i.rep || r.hsn !== undefined || r.rate !== r.i.vendorRate || r.p.paper !== (r.i.paper ?? null) || r.p.customer !== (r.i.cardRate ?? null)));
   const save = () => {
     c.dlg(null);
-    void c.run(() => c.store.setLabelRates(ready.map((r) => ({ itemId: r.i.id, paper: r.p.paper, vendorRate: r.rate, cardRate: r.p.customer }))), `Rates saved for ${ready.length} label${ready.length === 1 ? '' : 's'}.`);
+    void c.run(() => c.store.setLabelRates(ready.map((r) => ({ itemId: r.i.id, paper: r.p.paper, vendorRate: r.rate, cardRate: r.p.customer, rep: r.rep, hsn: r.hsn }))), `Saved for ${ready.length} label${ready.length === 1 ? '' : 's'}.`);
   };
   return (
-    <Dlg title={`Label rates for ${po}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!ready.length || rows.some((r) => r.bad)} onClick={save}><Save size={18} aria-hidden="true" />Save {ready.length} rate{ready.length === 1 ? '' : 's'}</button></>}>
-      <p className="mut">The rate comes from the card by paper, size and quantity. Type a rate only when the card has none, or when you agreed a different one. Clear the box to go back to the card.</p>
-      <table className="resp"><thead><tr><th>Label</th><th>Paper</th><th className="num">Card</th><th>Vendor rate</th></tr></thead><tbody>
-        {rows.map(({ i, p, manual, bad }) => (
+    <Dlg title={`Label details for ${po}`} onClose={() => c.dlg(null)} foot={<><Cancel c={c} /><button className="btn pri" disabled={!ready.length || rows.some((r) => r.bad || r.badHsn)} onClick={save}><Save size={18} aria-hidden="true" />Save {ready.length} label{ready.length === 1 ? '' : 's'}</button></>}>
+      <p className="mut">The rate comes from the card by paper, size and quantity. Type a rate only when the card has none, or when you agreed a different one. Clear the box to go back to the card. An HSN code typed here is kept for that label. Empty means {getSettings().labelOrder.hsn || 'the one in Settings'}.</p>
+      <table className="resp ldet"><thead><tr><th>Label</th><th>Paper</th><th>Job</th><th>Vendor rate</th><th>HSN</th></tr></thead><tbody>
+        {rows.map(({ i, p, manual, bad, badHsn, rep }) => (
           <tr key={i.id}><td><b>{i.code}</b><small>{i.desc}</small><small>{i.qty.toLocaleString('en-IN')} pcs · PO rate {rs(i.poRate)}</small></td>
             <td data-l="Paper"><PaperPick card={c.snap.rateCard} label={`Paper for ${i.code}`} value={paper[i.id] || p.paper || ''} onChange={(v) => setPaper({ ...paper, [i.id]: v })} /></td>
-            <td className="num" data-l="Card">{p.flag ? <span className="mut">{flagText(p)}</span> : rs(p.vendor)}</td>
-            <td data-l="Vendor rate"><input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Vendor rate for ${i.code}`} aria-invalid={bad} placeholder={p.vendor == null ? 'Type the rate' : String(p.vendor)} value={manual} onChange={(e) => setTyped({ ...typed, [i.id]: e.target.value })} /></td></tr>))}
+            <td data-l="Job"><JobPick code={i.code} rep={rep} onChange={(v) => setReps({ ...reps, [i.code]: v })} /></td>
+            <td data-l="Vendor rate"><input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Vendor rate for ${i.code}`} aria-invalid={bad} placeholder={p.vendor == null ? 'Type the rate' : String(p.vendor)} value={manual} onChange={(e) => setTyped({ ...typed, [i.id]: e.target.value })} /><small>{p.flag ? flagText(p) : `Card: ${rs(p.vendor)}`}</small></td>
+            <td data-l="HSN"><input type="text" inputMode="numeric" maxLength={8} aria-label={`HSN code for ${i.code}`} aria-invalid={badHsn} placeholder={getSettings().labelOrder.hsn} value={hsns[i.code] ?? ''} onChange={(e) => setHsns({ ...hsns, [i.code]: e.target.value })} /></td></tr>))}
       </tbody></table>
     </Dlg>
   );
@@ -134,15 +154,24 @@ export function vendorOrder(c: Ctx, po: string, its: UItem[], vendor: Vendor, no
     title: 'PURCHASE ORDER', poNumber: po, date: `${dayMon(c.snap.today)} ${c.snap.today.slice(0, 4)}`, company: o.company,
     leftTitle: 'Vendor Details-', left: { name: vendor.name, address: vendor.address ?? '', gstin: vendor.gstin ?? '', contact: vendor.contact ?? '', phoneEmail: [vendor.email, vendor.phone && `+${vendor.phone}`].filter(Boolean).join('; ') },
     rightTitle: 'Delivery Details', right: o.deliverTo, notice,
-    lines: its.map((i) => ({ code: i.code, desc: i.desc, hsn: o.hsn, due: dueText(i), qty: i.qty, rate: i.vendorRate ?? 0 })),
+    lines: its.map((i) => ({ code: i.code, desc: i.desc, hsn: i.hsn ?? o.hsn, due: dueText(i), qty: i.qty, rate: i.vendorRate ?? 0 })),
     gstPct: o.gstPct, remarks: o.remarks, terms: o.terms.split('\n').map((t) => t.trim()).filter(Boolean), supplierLabel: 'Supplier (Authorised Signatory)',
   };
 }
 
 const makePdf = async (o: OrderPdf) => (await import('@pressloop/core/src/orderPdf')).buildOrderPdf(o);
-export const attachOrder = async (o: OrderPdf, name: string): Promise<Draft['attachment']> => ({ name, bytes: await makePdf(o) });
 
-export function PreviewPdf({ c, order }: { c: Ctx; order: () => OrderPdf }) {
+export interface VendorPo { label: string; name: string; order: () => OrderPdf }
+/** New and repeat labels never share a PDF: a mixed PO becomes two, with the same PO number and their own totals. */
+export function vendorPos(c: Ctx, po: string, its: UItem[], vendor: Vendor, notice: string, anyRepeat: boolean): VendorPo[] {
+  const groups = [{ label: 'New', its: its.filter((i) => !i.rep) }, { label: 'Repeat', its: its.filter((i) => i.rep) }].filter((g) => g.its.length);
+  const two = groups.length > 1;
+  // With a repeat anywhere on the PO, the highlighted line belongs to the repeat labels only.
+  return groups.map((g) => ({ label: g.label, name: `Labels-Purchase order - ${po}${two ? ` - ${g.label}` : ''}.pdf`, order: () => vendorOrder(c, po, g.its, vendor, anyRepeat && g.label === 'New' ? '' : notice) }));
+}
+export const attachOrders = async (list: VendorPo[]): Promise<Draft['attachments']> => Promise.all(list.map(async (p) => ({ name: p.name, bytes: await makePdf(p.order()) })));
+
+export function PreviewPdf({ c, order, what }: { c: Ctx; order: () => OrderPdf; /** which PDF, when there are two */ what?: string }) {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const make = async () => {
@@ -151,7 +180,7 @@ export function PreviewPdf({ c, order }: { c: Ctx; order: () => OrderPdf }) {
     catch (e) { c.toast(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
   };
-  return <div className="row" style={{ margin: '10px 0' }}><button type="button" className="btn" disabled={busy} onClick={() => void make()}><FileText size={18} aria-hidden="true" />{url ? 'Make the PDF again' : 'Make the PDF to check it'}</button>{url && <a className="plink" href={url} target="_blank" rel="noreferrer">Open the PDF</a>}</div>;
+  return <div className="row" style={{ margin: '10px 0' }}><button type="button" className="btn" disabled={busy} onClick={() => void make()}><FileText size={18} aria-hidden="true" />{url ? `Make the ${what ?? ''}PDF again` : `Make the ${what ?? ''}PDF to check it`}</button>{url && <a className="plink" href={url} target="_blank" rel="noreferrer">Open the {what ?? ''}PDF</a>}</div>;
 }
 
 /** Reasons the label order cannot go out yet. */
@@ -233,6 +262,7 @@ export function LabelOrderD({ c }: { c: Ctx }) {
       <label htmlFor="lohsn">HSN code for labels</label><input id="lohsn" type="text" value={o.hsn} onChange={(e) => setO({ ...o, hsn: e.target.value })} />
       <label htmlFor="logst">GST %</label><input id="logst" type="number" min="0" max="40" step="0.1" inputMode="decimal" value={gst} onChange={(e) => setGst(e.target.value)} />
       <label htmlFor="lorem">Remarks</label><textarea id="lorem" className="short" value={o.remarks} onChange={(e) => setO({ ...o, remarks: e.target.value })} />
+      <label htmlFor="lomn">Notes in the PO email, one per line</label><textarea id="lomn" value={o.mailNotes} onChange={(e) => setO({ ...o, mailNotes: e.target.value })} />
       <label htmlFor="loter">Terms, one per line</label><textarea id="loter" value={o.terms} onChange={(e) => setO({ ...o, terms: e.target.value })} />
       {err && <p className="flag" role="alert">{err}</p>}
     </Dlg>

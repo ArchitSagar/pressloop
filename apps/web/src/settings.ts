@@ -26,6 +26,8 @@ export interface LabelOrderSettings {
   remarks: string;
   /** one term per line */
   terms: string;
+  /** added to every label PO email, one note per line */
+  mailNotes: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -37,7 +39,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   labelOrder: {
     company: { name: '', address: '', gstin: '', email: '', phone: '', signatory: '', designation: '' },
     deliverTo: { name: '', address: '', gstin: '', contact: '', phoneEmail: '' },
-    hsn: '48211020', gstPct: 18, remarks: '', terms: '',
+    hsn: '48211020', gstPct: 18, remarks: '', terms: '', mailNotes: '',
   },
 };
 
@@ -51,7 +53,7 @@ function readLabelOrder(v: unknown, d: LabelOrderSettings): LabelOrderSettings {
   };
   return {
     company: texts(o.company, d.company), deliverTo: texts(o.deliverTo, d.deliverTo),
-    ...texts({ hsn: o.hsn, remarks: o.remarks, terms: o.terms }, { hsn: d.hsn, remarks: d.remarks, terms: d.terms }),
+    ...texts({ hsn: o.hsn, remarks: o.remarks, terms: o.terms, mailNotes: o.mailNotes }, { hsn: d.hsn, remarks: d.remarks, terms: d.terms, mailNotes: d.mailNotes }),
     gstPct: typeof o.gstPct === 'number' && o.gstPct >= 0 && o.gstPct <= 40 ? o.gstPct : d.gstPct,
   };
 }

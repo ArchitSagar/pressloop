@@ -14,8 +14,8 @@ let fails = 0;
 const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'} ${msg}`); if (!cond) fails++; };
 const PO = 'BTPO260005';
 
-async function pdfText(page) {
-  const href = await page.locator('dialog a.plink').first().getAttribute('href');
+async function pdfText(page, n = 0) {
+  const href = await page.locator('dialog a.plink').nth(n).getAttribute('href');
   const bytes = await page.evaluate(async (u) => [...new Uint8Array(await (await fetch(u)).arrayBuffer())], href);
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise;
@@ -61,6 +61,10 @@ async function pdfText(page) {
     await page.getByRole('heading', { name: 'Label rates' }).waitFor({ timeout: 20000 });
     await page.getByRole('heading', { name: 'Label rates' }).scrollIntoViewIfNeeded();
     await shot('review');
+    const all = page.getByRole('button', { name: 'All repeat' });
+    await all.click();
+    ok(await page.getByText('All labels are repeat jobs.').count() === 1 && await all.isDisabled(), `${name}: one tap marks every label as repeat`);
+    await page.getByRole('button', { name: 'All new' }).click();
     ok(await page.getByText(/not say which paper to use/).count() === 1, `${name}: the review asks for the paper`);
     await page.getByRole('button', { name: 'All CHROMO' }).click();
     ok(await page.getByText(/not say which paper to use/).count() === 0, `${name}: one tap sets the paper of every label`);
@@ -75,17 +79,17 @@ async function pdfText(page) {
     await go(`po/${PO}`);
     await shot('po');
     ok(await wide() <= 0, `${name}: PO page does not scroll sideways`);
-    await page.getByRole('button', { name: 'Change label rates' }).first().click();
+    await page.getByRole('button', { name: 'Change label details' }).first().click();
     const manual = dlg.locator('input[aria-label^="Vendor rate for"]');
     const count = await manual.count();
     for (let n = 0; n < count; n++) await manual.nth(n).fill((0.21 + n / 100).toFixed(2));
     await shot('rates');
-    await dlg.getByRole('button', { name: /Save \d+ rate/ }).click();
+    await dlg.getByRole('button', { name: /Save \d+ label/ }).click();
     await page.waitForTimeout(200);
 
-    await page.getByRole('button', { name: 'Change label rates' }).first().click();
+    await page.getByRole('button', { name: 'Change label details' }).first().click();
     ok(await manual.first().inputValue() === '0.21', `${name}: an agreed rate is still there when the dialog opens again`);
-    ok(await dlg.getByRole('button', { name: 'Save 0 rates' }).isDisabled(), `${name}: opening the rates changes nothing`);
+    ok(await dlg.getByRole('button', { name: 'Save 0 labels' }).isDisabled(), `${name}: opening the rates changes nothing`);
     await dlg.getByRole('button', { name: 'Cancel' }).click();
 
     await page.getByRole('button', { name: /^Send PO to/ }).first().click();
@@ -95,6 +99,47 @@ async function pdfText(page) {
     const order = await pdfText(page);
     ok(/PURCHASE ORDER/.test(order) && /LAB6201/.test(order) && /0\.21/.test(order) && /0\.22/.test(order), `${name}: vendor order PDF holds the vendor's rates`);
     ok(!/0\.16\b/.test(order + (await dlg.innerText())), `${name}: vendor order never shows the customer's rate`);
+    // new or repeat, and the HSN code of one label
+    ok(/HSN/.test(order) && !/ALL REPEAT JOBS/.test(order), `${name}: an order with a new label does not say "all repeat"`);
+    await dlg.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Change label details' }).first().click();
+    let mixedDone = false;
+    for (const b of await dlg.getByRole('button', { name: /^New or repeat for/ }).all()) {
+      // The list closes when the page scrolls, so let the scroll finish first.
+      await b.scrollIntoViewIfNeeded(); await page.waitForTimeout(150);
+      await b.click(); await page.getByRole('option', { name: 'Repeat' }).click();
+      if (!mixedDone) {
+        mixedDone = true;
+        await dlg.getByRole('button', { name: /Save \d+ label/ }).click();
+        await page.waitForTimeout(250);
+        await page.getByRole('button', { name: /^Send PO to/ }).first().click();
+        for (const b of await dlg.getByRole('button', { name: /^Make the .*PDF/ }).all()) await b.click();
+        await dlg.locator('a.plink').nth(1).waitFor();
+        const [fresh, again] = [await pdfText(page, 0), await pdfText(page, 1)];
+        const codes = (t) => [...new Set(t.match(/LAB\d{4}/g))];
+        ok(await dlg.locator('a.plink').count() === 2 && codes(fresh).length === 1 && codes(again).length === 1 && codes(fresh)[0] !== codes(again)[0], `${name}: a mixed order makes two PDFs and each label is in exactly one`);
+        ok(/ALL REPEAT JOBS/.test(again) && !/ALL REPEAT JOBS/.test(fresh), `${name}: only the repeat PDF carries the repeat line`);
+        ok([fresh, again].every((t) => /BTPO260005/.test(t) && /Grand Total/.test(t)), `${name}: both PDFs keep the PO number and have their own total`);
+        ok(/only the new items/.test(await dlg.locator('textarea').first().inputValue()), `${name}: the mixed email asks approval only for the new items`);
+        await shot('send-mixed');
+        await dlg.getByRole('button', { name: 'Cancel' }).click();
+        await page.getByRole('button', { name: 'Change label details' }).first().click();
+      }
+    }
+    await dlg.getByLabel(/^HSN code for/).first().fill('48');
+    ok(await dlg.getByRole('button', { name: /Save \d+ label/ }).isDisabled(), `${name}: a wrong HSN code is refused`);
+    await dlg.getByLabel(/^HSN code for/).first().fill('48190000');
+    await shot('details');
+    ok(await page.evaluate(() => { const d = document.querySelector('dialog[open]'); return d.scrollWidth <= d.clientWidth; }), `${name}: the label details fit the screen`);
+    await dlg.getByRole('button', { name: /Save \d+ label/ }).click();
+    await page.waitForTimeout(250);
+    await page.getByRole('button', { name: /^Send PO to/ }).first().click();
+    await dlg.getByRole('button', { name: /Make the PDF/ }).click();
+    await dlg.locator('a.plink').waitFor();
+    const rep = await pdfText(page);
+    ok(/ALL REPEAT JOBS\/\/MAKE SURE TO MATCH PREVIOUS SUPPLY/.test(rep) && /48190000/.test(rep) && /48211020/.test(rep), `${name}: an all-repeat order says so, and one label has its own HSN code`);
+    ok(/You already have the artwork/.test(await dlg.locator('textarea').first().inputValue()), `${name}: the email tells the vendor they have the artwork`);
+    await shot('send-repeat');
     await dlg.locator('input[type=email]').first().fill('');
     await dlg.locator('.btn.pri').last().click();
     ok(await dlg.count() === 1 && await page.getByText('Enter one full email address').count() === 1, `${name}: an order without an address is refused`);
