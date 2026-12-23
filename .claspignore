@@ -1,0 +1,4 @@
+# Push only the Apps Script code and its manifest from bridge/.
+**/**
+!appsscript.json
+!*.gs

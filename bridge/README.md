@@ -15,3 +15,14 @@ Runs in the owner's own Google account, so emails go out from their Gmail.
 7. Spam: `pullInbox` searches all mail except Trash, so a PO or vendor reply that lands in Spam is read, and the thread is moved back to the Inbox.
 
 The service key bypasses row-level security, so this script sets `tenant_id` itself on every write.
+
+## Push the code with clasp (instead of copy and paste)
+
+`.clasp.json` and `.claspignore` sit at the repo root. They push only `bridge/*.gs` and `bridge/appsscript.json`. Run these from the repo root:
+
+1. Once per laptop: `npm i -g @google/clasp`, then turn on "Google Apps Script API" at https://script.google.com/home/usersettings, then `clasp login`.
+2. Put the project's Script ID in `.clasp.json` in place of `PUT_SCRIPT_ID_HERE` (Apps Script editor, Project Settings, IDs, Script ID).
+3. `npm run bridge:status` lists what will be pushed. `npm run bridge:push` pushes it. If clasp asks about the manifest, say yes.
+4. clasp does not set Script Properties or triggers. Add the properties by hand (step 2 above) and run `install` from the editor as the Gmail owner.
+
+`clasp push` replaces every file in the Apps Script project with the repo's copy, so edit the code in the repo, not in the editor.

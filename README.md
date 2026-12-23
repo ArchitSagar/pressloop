@@ -2,7 +2,7 @@
 
 Purchase-order to vendor-quote to delivery tracking for print and pack businesses.
 
-See [docs/TEAM.md](docs/TEAM.md) for the agent team and definition of done.
+See [docs/TEAM.md](docs/TEAM.md) for the agent team and definition of done. Start any new session with [HANDOFF.md](HANDOFF.md).
 
 ## Layout
 - `packages/core` TypeScript domain logic: PO parser (one plug-in per customer format), carton award rule, label slabs, vendor reply reader, delay maths.
